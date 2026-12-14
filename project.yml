@@ -1,6 +1,6 @@
 name: Floow
 options:
-  bundleIdPrefix: com.floowstatestudio
+  bundleIdPrefix: com.floowstate
   deploymentTarget:
     iOS: "17.0"
     tvOS: "17.0"
@@ -22,6 +22,7 @@ targets:
       - package: FloowKit
     settings:
       base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.floowstate.phone
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
     scheme: {}
@@ -31,4 +32,7 @@ targets:
     sources: [FloowTV]
     dependencies:
       - package: FloowKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.floowstate.tv
     scheme: {}
