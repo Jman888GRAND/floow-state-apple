@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  floowkit-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: swift:6.3.3-noble@sha256:e8632d8862bd2a9d81c71a1a64f573debfafd2648054ff2c5eceb42a938ab10e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test FloowKit
+        working-directory: FloowKit
+        run: swift test
+
+  apple-phone:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install XcodeGen
+        run: bash ci/install-xcodegen.sh
+      - name: Generate project
+        run: |
+          xcodebuild -version
+          xcodegen generate
+      - name: Build iPhone app for the simulator
+        run: >-
+          xcodebuild build -quiet
+          -project Floow.xcodeproj
+          -scheme FloowPhone
+          -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO
+
+  apple-tv:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install XcodeGen
+        run: bash ci/install-xcodegen.sh
+      - name: Generate project
+        run: |
+          xcodebuild -version
+          xcodegen generate
+      - name: Build Apple TV app for the simulator
+        run: >-
+          xcodebuild build -quiet
+          -project Floow.xcodeproj
+          -scheme FloowTV
+          -destination 'generic/platform=tvOS Simulator'
+          CODE_SIGNING_ALLOWED=NO

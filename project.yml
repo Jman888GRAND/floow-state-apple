@@ -1,0 +1,38 @@
+name: Floow
+options:
+  bundleIdPrefix: com.floowstate
+  deploymentTarget:
+    iOS: "17.0"
+    tvOS: "17.0"
+packages:
+  FloowKit:
+    path: FloowKit
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  FloowPhone:
+    type: application
+    platform: iOS
+    sources: [FloowPhone]
+    dependencies:
+      - package: FloowKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.floowstate.phone
+        TARGETED_DEVICE_FAMILY: "1"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    scheme: {}
+  FloowTV:
+    type: application
+    platform: tvOS
+    sources: [FloowTV]
+    dependencies:
+      - package: FloowKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.floowstate.tv
+    scheme: {}
