@@ -1,0 +1,6 @@
+Floow.xcodeproj/
+xcuserdata/
+.build/
+DerivedData/
+.swiftpm/
+.DS_Store
