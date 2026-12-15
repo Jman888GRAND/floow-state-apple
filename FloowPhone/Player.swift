@@ -85,7 +85,8 @@ final class PlayerModel {
             return
         }
         error = nil
-        if grant != nil && video.player?.currentItem != nil {
+        // The stream in hand plays on while its grant has time left; otherwise a new one
+        if let grant, grant.expiresAt > now() + 60_000, let item = video.player?.currentItem, item.status != .failed {
             _ = attempt()
             watching = .local
             screen = .room
@@ -111,7 +112,7 @@ final class PlayerModel {
 
     /// The grant in hand, unless its playback token runs out within a minute; otherwise a new one.
     private func usableGrant(_ casting: CastTarget?) async throws -> PlayGrant {
-        if let grant { return grant }
+        if let grant, grant.expiresAt > now() + 60_000 { return grant }
         return try await session.api.play(classId: classId, PlayRequest(casting: casting))
     }
 
@@ -149,11 +150,16 @@ final class PlayerModel {
 
     /// The stream here failed or its token ran out: the clock stops, the place is kept, and Play starts a new stream.
     func streamFailed() {
-        guard watching == .local else { return }
+        guard watching == .local else {
+            // Not playing here: dropped, so the next Play starts a new stream
+            video.player?.replaceCurrentItem(with: nil)
+            return
+        }
         pauseHere()
         _ = attempt()
         watching = .none
         startAt = nil
+        video.player?.replaceCurrentItem(with: nil)
         screen = .before
         error = "This class stopped playing. Press Play to carry on."
     }
@@ -295,7 +301,7 @@ final class PlayerModel {
             let before = cast.onEvent
             cast.owner = self
             cast.onEvent = { [weak self] in self?.castEvent($0) }
-            _ = before
+            before?(.released)
         }
         if watching == .tv {
             screen = .room
@@ -369,7 +375,7 @@ final class PlayerModel {
             guard live(attempt), link == castLink else { return }
             // Back to the class page with Resume. The TV is left as it is: the load may yet play there
             pauseHere()
-            cast.stop()
+            cast.detach()
             watching = .none
             screen = .before
             self.error = await line(for: error)
@@ -408,7 +414,7 @@ final class PlayerModel {
 
     /// The TV still has the class this page put there
     private var onTv: Bool {
-        tvPlayId != nil
+        tvPlayId != nil && session.cast?.media == tvPlayId
     }
 
     /// The TV sends no status while the class plays on, so its place is read before the session goes.

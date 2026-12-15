@@ -19,6 +19,9 @@ final class DeleteAccountModel {
             } else {
                 previewLines = []
             }
+        } catch let error as APIError where error.code == "demo_account" {
+            // The API refuses the demo account every delete call: there is no paid time to warn about
+            previewLines = []
         } catch {
             previewLines = ["We could not check whether you have paid time left. Deleting ends any paid time at once."]
         }

@@ -63,8 +63,8 @@ public struct KeychainTokenStore: TokenStore {
         try Self.lock.withLock {
             _ = SecItemDelete(query as CFDictionary)
             var q = query
-        q[kSecValueData as String] = Data(token.utf8)
-        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            q[kSecValueData as String] = Data(token.utf8)
+            q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             let status = SecItemAdd(q as CFDictionary, nil)
             guard status == errSecSuccess else {
                 throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))

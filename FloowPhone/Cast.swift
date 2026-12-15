@@ -103,6 +103,8 @@ final class GoogleCast: NSObject, CastLink {
         data.mediaInformation = media.build()
         data.startTime = Double(request.startMs) / 1000
         data.autoplay = NSNumber(value: request.autoplay)
+        // A load still waiting is replaced, so its caller hears it failed rather than waiting forever
+        settle(nil, CastFailed())
         client.add(self)
         loadedID = nil
         mediaSession = nil
