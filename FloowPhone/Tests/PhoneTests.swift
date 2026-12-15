@@ -193,9 +193,12 @@ struct PhoneTests {
             return try JSONDecoder().decode(Subscription.self, from: Data(json.utf8))
         }
         let january = 1_799_928_000_000
-        #expect(Format.membership(try sub("trialing", trialEndsAt: january), now: 0) == ["Your membership is active."])
-        #expect(Format.membership(try sub("past_due"), now: 0) == ["There's a problem with your membership. Check your email."])
-        #expect(Format.membership(try sub("unpaid", graceUntil: january), now: 0)
+        let trial = try sub("trialing", trialEndsAt: january)
+        let pastDue = try sub("past_due")
+        let unpaid = try sub("unpaid", graceUntil: january)
+        #expect(Format.membership(trial, now: 0) == ["Your membership is active."])
+        #expect(Format.membership(pastDue, now: 0) == ["There's a problem with your membership. Check your email."])
+        #expect(Format.membership(unpaid, now: 0)
                 == ["There's a problem with your membership. Check your email.", "You can keep watching until 14 January."])
     }
 

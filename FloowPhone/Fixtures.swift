@@ -81,14 +81,15 @@ final class FixtureAPI: URLProtocol {
         let path = request.url?.path ?? ""
         let recorded = Request(method: method, path: path, client: request.value(forHTTPHeaderField: "X-Floow-Client"),
                                authorization: request.value(forHTTPHeaderField: "Authorization"), body: Self.body(of: request))
-        let (status, json): (Int, String)? = Self.state.lock.withLock {
+        let answer: (Int, String)? = Self.state.lock.withLock {
             Self.state.requests.append(recorded)
             return Self.state.offline.contains(path) ? nil : Self.reply(recorded, Self.state)
         }
-        guard let (status, json) else {
+        guard let answer else {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
         }
+        let (status, json) = answer
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
