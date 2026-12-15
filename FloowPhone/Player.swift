@@ -121,7 +121,6 @@ final class PlayerModel {
         let samePlay = grant?.playId == granted.playId
         grant = granted
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        // Mux Data stays off until the signed playback token is shown not to leave the app with it
         let player = AVPlayer(playerItem: session.stream(granted))
         video.player = player
         guard let item = player.currentItem else { return }

@@ -1,7 +1,6 @@
 import AVFoundation
 import FloowKit
 import Foundation
-@preconcurrency import MuxPlayerSwift
 import Observation
 
 enum Place: Hashable {
@@ -27,9 +26,9 @@ final class Session {
     var deleted = false
     /// What the deleted screen says: the email comes only to an address confirmed when the deletion started
     private(set) var deletedLine = ""
-    /// The stream for a play grant: Mux's, signed by the grant's token
+    /// The stream for a play grant: Mux's, signed by the grant's token. Neither the URL nor the item is ever logged.
     @ObservationIgnored var stream: @MainActor (PlayGrant) -> AVPlayerItem = { grant in
-        AVPlayerItem(playbackID: grant.playbackId, playbackOptions: PlaybackOptions(playbackToken: grant.playbackToken))
+        AVPlayerItem(url: StreamURL.of(playbackId: grant.playbackId, token: grant.playbackToken))
     }
 
     init(tokens: any TokenStore, urlSession: URLSession = .shared, cast: (any CastLink)? = nil) {
@@ -86,10 +85,15 @@ final class Session {
     }
 }
 
-/// The signed stream for a play grant, built as the website's Cast receiver builds it.
+/// The signed stream for a play grant, built as the website's Cast receiver builds it: the token only in the query.
 enum StreamURL {
+    private static let plain = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+
     static func of(playbackId: String, token: String) -> URL {
-        URL(string: "https://stream.mux.com/\(playbackId).m3u8?token=\(token)")!
+        let id = playbackId.addingPercentEncoding(withAllowedCharacters: plain) ?? ""
+        let signed = token.addingPercentEncoding(withAllowedCharacters: plain) ?? ""
+        // Every character outside the unreserved set is encoded, so the string is always a valid URL
+        return URL(string: "https://stream.mux.com/\(id).m3u8?token=\(signed)")!
     }
 }
 

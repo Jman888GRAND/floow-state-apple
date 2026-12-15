@@ -1,15 +1,6 @@
 {
   "pins" : [
     {
-      "identity" : "gcdwebserver",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/yene/GCDWebServer",
-      "state" : {
-        "revision" : "c2f837b30038ef716b77225f40cc8d104b6ff645",
-        "version" : "3.5.7"
-      }
-    },
-    {
       "identity" : "google-cast-ios-sdk",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/googlecast/google-cast-ios-sdk",
@@ -25,33 +16,6 @@
       "state" : {
         "revision" : "a2ab612cb980066ee56d90d60d8462992c07f24b",
         "version" : "3.5.0"
-      }
-    },
-    {
-      "identity" : "mux-player-swift",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/muxinc/mux-player-swift",
-      "state" : {
-        "revision" : "eab9268cba1e3608e75acf24af22b4d8d3b19c67",
-        "version" : "1.9.0"
-      }
-    },
-    {
-      "identity" : "mux-stats-sdk-avplayer",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/muxinc/mux-stats-sdk-avplayer",
-      "state" : {
-        "revision" : "228045de532d2ac31cb4783d046a0031f2590d46",
-        "version" : "4.17.1"
-      }
-    },
-    {
-      "identity" : "stats-sdk-objc",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/muxinc/stats-sdk-objc",
-      "state" : {
-        "revision" : "c6dd83a5e967105ac286346b8b56dd2b5d6ae39c",
-        "version" : "5.14.0"
       }
     }
   ],

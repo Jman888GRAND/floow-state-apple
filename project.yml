@@ -7,9 +7,6 @@ options:
 packages:
   FloowKit:
     path: FloowKit
-  MuxPlayerSwift:
-    url: https://github.com/muxinc/mux-player-swift
-    exactVersion: 1.9.0
   GoogleCast:
     url: https://github.com/googlecast/google-cast-ios-sdk
     exactVersion: 4.8.6
@@ -30,7 +27,6 @@ targets:
           - "UITests/**"
     dependencies:
       - package: FloowKit
-      - package: MuxPlayerSwift
       - package: GoogleCast
         product: GoogleCastDynamic
     # Sign in with Apple's entitlement is kept in this file only
