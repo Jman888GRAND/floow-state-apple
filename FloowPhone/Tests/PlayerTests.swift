@@ -14,6 +14,20 @@ import Testing
     }
 }
 
+/// A player that counts the model's pauses, as the stand-in stream cannot play and so cannot show one.
+private final class PauseCountingPlayer: AVPlayer {
+    final class Count: @unchecked Sendable {
+        var value = 0
+    }
+
+    let pauses = Count()
+
+    override func pause() {
+        pauses.value += 1
+        super.pause()
+    }
+}
+
 // In the PhoneTests suite, so these run one at a time against the one stand-in API.
 extension PhoneTests {
     private func makePlayer(_ classId: String, cast: FixtureCast? = nil) async throws -> (PlayerModel, TestClock, Session) {
@@ -364,8 +378,11 @@ extension PhoneTests {
         let cast = FixtureCast()
         let (model, clock, _) = try await makePlayer("c-bi-1", cast: cast)
         await model.play()
-        // Playing here, as the player reports it (the stand-in stream cannot load, so the real player is not played)
+        let spy = PauseCountingPlayer()
+        model.video.player = spy
+        // Playing here, as the player reports it
         model.playerStatus(.playing)
+        let pausesBefore = spy.pauses.value
         // The grant from Play here runs out within the minute, so Play on TV asks again, and that fails
         clock.ms += 3_600_000
         FixtureAPI.offline("/api/play/c-bi-1")
@@ -380,7 +397,7 @@ extension PhoneTests {
         #expect(model.screen == .before)
         #expect(model.watching == .none)
         #expect(model.resumeMs == 754_000)
-        #expect(model.video.player?.rate == 0)
+        #expect(spy.pauses.value > pausesBefore)
 
         // The time played here is reported, then nothing more
         try await until { reports("c-bi-1").count == 1 }
