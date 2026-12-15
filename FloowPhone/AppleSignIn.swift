@@ -6,16 +6,29 @@ struct AppleCredential: Sendable {
     let authorizationCode: String
 }
 
+extension AppleCredential {
+    init?(_ authorization: ASAuthorization) {
+        let credential = authorization.credential as? ASAuthorizationAppleIDCredential
+        guard let token = credential?.identityToken.flatMap({ String(data: $0, encoding: .utf8) }),
+              let code = credential?.authorizationCode.flatMap({ String(data: $0, encoding: .utf8) }) else { return nil }
+        self.init(identityToken: token, authorizationCode: code)
+    }
+}
+
 enum AppleID {
     /// The app's bundle identifier is its Sign in with Apple client ID.
     static var clientId: String { Bundle.main.bundleIdentifier ?? "com.floowstate.phone" }
 
     /// The API compares the identity token's nonce claim with the nonce it issued, so Apple is given that nonce
     /// unchanged, not hashed (CONTRACT.md, POST /api/auth/apple/nonce).
-    static func request(nonce: String) -> ASAuthorizationAppleIDRequest {
-        let request = ASAuthorizationAppleIDProvider().createRequest()
+    static func configure(_ request: ASAuthorizationAppleIDRequest, nonce: String) {
         request.requestedScopes = [.email]
         request.nonce = nonce
+    }
+
+    static func request(nonce: String) -> ASAuthorizationAppleIDRequest {
+        let request = ASAuthorizationAppleIDProvider().createRequest()
+        configure(request, nonce: nonce)
         return request
     }
 }
@@ -50,13 +63,11 @@ final class AppleAuthorizer: NSObject {
 extension AppleAuthorizer: @preconcurrency ASAuthorizationControllerDelegate {
     func authorizationController(controller: ASAuthorizationController,
                                  didCompleteWithAuthorization authorization: ASAuthorization) {
-        let credential = authorization.credential as? ASAuthorizationAppleIDCredential
-        guard let token = credential?.identityToken.flatMap({ String(data: $0, encoding: .utf8) }),
-              let code = credential?.authorizationCode.flatMap({ String(data: $0, encoding: .utf8) }) else {
+        guard let credential = AppleCredential(authorization) else {
             finish(.failure(AppleCredentialMissing()))
             return
         }
-        finish(.success(AppleCredential(identityToken: token, authorizationCode: code)))
+        finish(.success(credential))
     }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: any Error) {

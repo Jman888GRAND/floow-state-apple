@@ -63,24 +63,45 @@ final class SignInModel {
         codeError = nil
     }
 
-    /// `authorize` shows Apple's sheet for the request and returns what Apple gave back.
-    func signInWithApple(_ session: Session,
-                         _ authorize: @MainActor (ASAuthorizationAppleIDRequest) async throws -> AppleCredential) async {
+    /// The nonce for the next Sign in with Apple. Apple's button sets up its request without waiting, so the nonce is
+    /// fetched beforehand, and again once the API has spent it.
+    private(set) var appleNonce: String?
+
+    func prepareApple(_ session: Session) async {
+        do {
+            appleNonce = try await session.api.appleNonce(AppleNonceRequest(clientId: AppleID.clientId)).nonce
+        } catch {
+            appleError = session.line(for: error, ["not_configured": "Sign in with Apple is not available yet. Use your email."],
+                                      otherwise: "Sign in with Apple did not start. Try again, or use your email.")
+        }
+    }
+
+    func configure(_ request: ASAuthorizationAppleIDRequest) {
+        AppleID.configure(request, nonce: appleNonce ?? "")
+    }
+
+    func signInWithApple(_ session: Session, _ credential: AppleCredential) async {
+        guard let nonce = appleNonce else { return }
+        appleNonce = nil
         appleError = nil
         busy = true
         defer { busy = false }
         do {
-            let nonce = try await session.api.appleNonce(AppleNonceRequest(clientId: AppleID.clientId))
-            let credential = try await authorize(AppleID.request(nonce: nonce.nonce))
             _ = try await session.api.signInWithApple(AppleSignInRequest(
                 clientId: AppleID.clientId, identityToken: credential.identityToken,
-                authorizationCode: credential.authorizationCode, nonce: nonce.nonce))
+                authorizationCode: credential.authorizationCode, nonce: nonce))
             session.didSignIn()
-        } catch let error where error.isAppleCancel {
-            // The member closed Apple's sheet
         } catch {
             appleError = session.line(for: error, ["account_on_hold": Self.onHold],
                                       otherwise: "Sign in with Apple did not work. Try again, or use your email.")
+            await prepareApple(session)
+        }
+    }
+
+    /// Apple's sheet ended without a sign-in. The nonce was not spent, so it stays for the next try.
+    func appleFailed(_ error: any Error) {
+        if !error.isAppleCancel {
+            appleError = "Sign in with Apple did not work. Try again, or use your email."
         }
     }
 }
@@ -118,16 +139,25 @@ struct SignInView: View {
                         Button("Send code") { Task { await model.sendCode(session) } }
                             .buttonStyle(.primary)
                             .disabled(model.busy)
-                        Button {
-                            Task { await model.signInWithApple(session) { try await session.apple.perform($0) } }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "apple.logo").accessibilityHidden(true)
-                                Text("Sign in with Apple")
+                        // Apple's own button, black to sit with the ink buttons
+                        SignInWithAppleButton(.signIn) { request in
+                            model.configure(request)
+                        } onCompletion: { result in
+                            switch result {
+                            case .success(let authorization):
+                                guard let credential = AppleCredential(authorization) else {
+                                    model.appleFailed(AppleCredentialMissing())
+                                    return
+                                }
+                                Task { await model.signInWithApple(session, credential) }
+                            case .failure(let error):
+                                model.appleFailed(error)
                             }
                         }
-                        .buttonStyle(.secondary)
-                        .disabled(model.busy)
+                        .signInWithAppleButtonStyle(.black)
+                        .frame(height: 48)
+                        .disabled(model.busy || model.appleNonce == nil)
+                        .task { if model.appleNonce == nil { await model.prepareApple(session) } }
                     }
                 case .code:
                     VStack(alignment: .leading, spacing: 16) {
