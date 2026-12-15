@@ -26,9 +26,29 @@ jobs:
         working-directory: FloowKit
         run: swift test
 
+  # The unit tests and screens run on the 402pt iPhone 17; the screens also run at the narrowest and widest widths the
+  # macos-26 image has (runner-images macos-26-arm64 readme: iPhone 16e on iOS 26.2, iPhone 17 Pro Max on iOS 26.5; it
+  # has no iPhone SE)
   apple-phone:
+    name: apple-phone (${{ matrix.width }} ${{ matrix.device }})
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: iPhone 17
+            os: "26.5"
+            width: 402pt
+            only: ""
+          - device: iPhone 16e
+            os: "26.2"
+            width: 390pt
+            only: -only-testing:FloowPhoneUITests/ScreenTests
+          - device: iPhone 17 Pro Max
+            os: "26.5"
+            width: 440pt
+            only: -only-testing:FloowPhoneUITests/ScreenTests
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
@@ -41,13 +61,49 @@ jobs:
         run: |
           xcodebuild -version
           xcodegen generate
-      - name: Build iPhone app for the simulator
-        run: >-
-          xcodebuild build -quiet
-          -project Floow.xcodeproj
-          -scheme FloowPhone
-          -destination 'generic/platform=iOS Simulator'
-          CODE_SIGNING_ALLOWED=NO
+          # The package versions CI builds with; xcodebuild fails rather than resolve different ones
+          mkdir -p Floow.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          cp ci/Package.resolved Floow.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      - name: Test iPhone app on the simulator
+        shell: bash
+        env:
+          DEVICE: ${{ matrix.device }}
+          OS: ${{ matrix.os }}
+          ONLY: ${{ matrix.only }}
+        run: |
+          mkdir -p build
+          xcodebuild test \
+            -project Floow.xcodeproj \
+            -scheme FloowPhone \
+            -destination "platform=iOS Simulator,name=$DEVICE,OS=$OS" \
+            $ONLY \
+            -resultBundlePath build/FloowPhone.xcresult \
+            -disableAutomaticPackageResolution \
+            CAST_APP_ID=F00DCAFE \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/xcodebuild.log
+      - name: Export screenshots
+        if: always()
+        shell: bash
+        run: |
+          if [ -d build/FloowPhone.xcresult ]; then
+            xcrun xcresulttool export attachments --path build/FloowPhone.xcresult --output-path build/screenshots
+          fi
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FloowPhone-test-results-${{ matrix.width }}
+          path: |
+            build/FloowPhone.xcresult
+            build/xcodebuild.log
+          if-no-files-found: warn
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FloowPhone-screenshots-${{ matrix.width }}-${{ matrix.device }}
+          path: build/screenshots
+          if-no-files-found: warn
 
   apple-tv:
     runs-on: macos-26
@@ -64,10 +120,14 @@ jobs:
         run: |
           xcodebuild -version
           xcodegen generate
+          # The package versions CI builds with; xcodebuild fails rather than resolve different ones
+          mkdir -p Floow.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          cp ci/Package.resolved Floow.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
       - name: Build Apple TV app for the simulator
         run: >-
           xcodebuild build -quiet
           -project Floow.xcodeproj
           -scheme FloowTV
           -destination 'generic/platform=tvOS Simulator'
+          -disableAutomaticPackageResolution
           CODE_SIGNING_ALLOWED=NO

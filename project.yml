@@ -7,6 +7,9 @@ options:
 packages:
   FloowKit:
     path: FloowKit
+  GoogleCast:
+    url: https://github.com/googlecast/google-cast-ios-sdk
+    exactVersion: 4.8.6
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -17,15 +20,48 @@ targets:
   FloowPhone:
     type: application
     platform: iOS
-    sources: [FloowPhone]
+    sources:
+      - path: FloowPhone
+        excludes:
+          - "Tests/**"
+          - "UITests/**"
     dependencies:
       - package: FloowKit
+      - package: GoogleCast
+        product: GoogleCastDynamic
+    # Sign in with Apple's entitlement is kept in this file only
+    entitlements:
+      path: FloowPhone/FloowPhone.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.floowstate.phone
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-    scheme: {}
+        INFOPLIST_FILE: FloowPhone/Info.plist
+        # Our Cast receiver's app ID; empty hides Chromecast
+        CAST_APP_ID: ""
+    scheme:
+      testTargets:
+        - FloowPhoneTests
+        - FloowPhoneUITests
+  FloowPhoneTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [FloowPhone/Tests]
+    dependencies:
+      - target: FloowPhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.floowstate.phone.tests
+  FloowPhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [FloowPhone/UITests]
+    dependencies:
+      - target: FloowPhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.floowstate.phone.uitests
   FloowTV:
     type: application
     platform: tvOS
