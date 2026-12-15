@@ -79,9 +79,11 @@ final class SignInModel {
         appleNonce.map { _ in .milliseconds(max(0, appleExpiresAt - Self.nonceMarginMs - Self.nowMs)) }
     }
 
-    /// How long until the next nonce fetch.
+    /// How long until the next nonce fetch: as the current one runs out, or 5 seconds after a network failure. Nil
+    /// when the API has refused, as it does before Sign in with Apple is set up.
     var appleNextFetch: Duration? {
-        max(appleNonceLeft ?? .seconds(5), .seconds(5))
+        if let left = appleNonceLeft { return max(left, .seconds(5)) }
+        return appleRetry ? .seconds(5) : nil
     }
 
     /// Fetches a nonce unless the current one is still usable.
@@ -97,7 +99,8 @@ final class SignInModel {
                 appleError = nil
             }
         } catch {
-            appleRetry = true
+            // Only a failed connection is worth trying again; an answer from the API stays the same
+            appleRetry = !(error is APIError)
             appleError = session.line(for: error, Lines.with(["not_configured": "Sign in with Apple is not available yet. Use your email."]),
                                       otherwise: "Sign in with Apple did not start. Try again, or use your email.")
         }

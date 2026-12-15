@@ -150,6 +150,10 @@ final class PlayerModel {
 
     /// The stream here failed or its token ran out: the clock stops, the place is kept, and Play starts a new stream.
     func streamFailed(_ failure: (any Error)? = nil) {
+        // The class is going to the TV: this stream is not needed, and Play checks it before using it again
+        guard !castLoading else { return }
+        // Mux refused the playback token: the next Play needs a new grant
+        if Self.forbidden(failure) { grant = nil }
         guard watching == .local else {
             // Not playing here: dropped, so the next Play starts a new stream
             video.player?.replaceCurrentItem(with: nil)
@@ -162,6 +166,13 @@ final class PlayerModel {
         video.player?.replaceCurrentItem(with: nil)
         screen = .before
         error = "This class stopped playing. Press Play to carry on."
+    }
+
+    /// AVPlayer's error for an HLS request refused with HTTP 403, at any depth
+    private static func forbidden(_ error: (any Error)?) -> Bool {
+        guard let error = error.map({ $0 as NSError }) else { return false }
+        if error.domain == "CoreMediaErrorDomain" && error.code == -12660 { return true }
+        return forbidden(error.userInfo[NSUnderlyingErrorKey] as? any Error)
     }
 
     private func makeReporter(_ granted: PlayGrant, firstSeq: Int) -> PlayReporter {
@@ -414,7 +425,7 @@ final class PlayerModel {
 
     /// The TV still has the class this page put there
     private var onTv: Bool {
-        tvPlayId != nil
+        tvPlayId != nil && session.cast?.media == tvPlayId
     }
 
     /// The TV sends no status while the class plays on, so its place is read before the session goes.
