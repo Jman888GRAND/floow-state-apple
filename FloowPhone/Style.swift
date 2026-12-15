@@ -1,7 +1,7 @@
 import CoreText
 import SwiftUI
 
-// The member website's look (site.css): Ink and brass, square corners, an 8pt spacing scale.
+// The member website's look: Ink and brass, square corners, an 8pt spacing scale.
 
 enum Palette {
     static var ground: Color { Color(hex: 0xF6F3EC) }

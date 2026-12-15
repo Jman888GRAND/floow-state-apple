@@ -7,7 +7,7 @@ import Foundation
 @preconcurrency import MuxPlayerSwift
 import Observation
 
-/// One class's playback, here or on a TV, as the website's class page has it (class.astro). Every start reads one
+/// One class's playback, here or on a TV, as the website's class page has it. Every start reads one
 /// resume position, and one playback intent has a token per attempt, so an answer for an attempt since overtaken does
 /// nothing.
 @MainActor @Observable
@@ -139,7 +139,7 @@ final class PlayerModel {
         restartReporter = false
     }
 
-    // Mux Data's custom_1 is the play ID: the hourly reconcile matches views to plays by it
+    // Mux Data's custom_1 is the play ID: the API matches views to plays by it
     private func monitoring(_ playId: String) -> MonitoringOptions {
         let player = MUXSDKCustomerPlayerData()
         player.environmentKey = Self.muxKey
@@ -410,10 +410,9 @@ final class PlayerModel {
         if (error as? APIError)?.code == "no_access", let me = try? await session.api.me() {
             return me.subscription != nil ? "Your membership is not active." : "You are not a member yet, so this class cannot play."
         }
-        return session.line(for: error, [
+        return session.line(for: error, Lines.with([
             "deleting": "This account is being deleted, so classes cannot play.",
             "mux_unavailable": "This class won't play right now. Try again in a few minutes.",
-            "class_unknown": "This class is no longer in the library.",
-        ], otherwise: "This class could not start. Check your connection and try again.")
+        ]), otherwise: "This class could not start. Check your connection and try again.")
     }
 }

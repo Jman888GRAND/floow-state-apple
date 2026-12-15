@@ -41,6 +41,9 @@ jobs:
         run: |
           xcodebuild -version
           xcodegen generate
+          # The package versions CI builds with; xcodebuild fails rather than resolve different ones
+          mkdir -p Floow.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          cp ci/Package.resolved Floow.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
       # iPhone 17 on iOS 26.5 is installed with Xcode 26.6 on the macos-26 image (runner-images macos-26-arm64 readme)
       - name: Test iPhone app on the simulator
         shell: bash
@@ -51,6 +54,7 @@ jobs:
             -scheme FloowPhone \
             -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' \
             -resultBundlePath build/FloowPhone.xcresult \
+            -disableAutomaticPackageResolution \
             CAST_APP_ID=F00DCAFE \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/xcodebuild.log
       - name: Export screenshots
@@ -92,10 +96,14 @@ jobs:
         run: |
           xcodebuild -version
           xcodegen generate
+          # The package versions CI builds with; xcodebuild fails rather than resolve different ones
+          mkdir -p Floow.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          cp ci/Package.resolved Floow.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
       - name: Build Apple TV app for the simulator
         run: >-
           xcodebuild build -quiet
           -project Floow.xcodeproj
           -scheme FloowTV
           -destination 'generic/platform=tvOS Simulator'
+          -disableAutomaticPackageResolution
           CODE_SIGNING_ALLOWED=NO

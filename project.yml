@@ -12,7 +12,7 @@ packages:
     exactVersion: 1.9.0
   MuxCore:
     url: https://github.com/muxinc/stats-sdk-objc
-    minorVersion: 5.14.0
+    exactVersion: 5.14.0
   GoogleCast:
     url: https://github.com/googlecast/google-cast-ios-sdk
     exactVersion: 4.8.6
@@ -38,10 +38,9 @@ targets:
         product: MuxCore
       - package: GoogleCast
         product: GoogleCastDynamic
+    # Sign in with Apple's entitlement is kept in this file only
     entitlements:
       path: FloowPhone/FloowPhone.entitlements
-      properties:
-        com.apple.developer.applesignin: [Default]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.floowstate.phone

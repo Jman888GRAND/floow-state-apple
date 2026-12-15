@@ -20,7 +20,7 @@ enum AppleID {
     static var clientId: String { Bundle.main.bundleIdentifier ?? "com.floowstate.phone" }
 
     /// The API compares the identity token's nonce claim with the nonce it issued, so Apple is given that nonce
-    /// unchanged, not hashed (CONTRACT.md, POST /api/auth/apple/nonce).
+    /// unchanged, not hashed (the API contract, POST /api/auth/apple/nonce).
     static func configure(_ request: ASAuthorizationAppleIDRequest, nonce: String) {
         request.requestedScopes = [.email]
         request.nonce = nonce

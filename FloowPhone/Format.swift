@@ -1,8 +1,7 @@
 import FloowKit
 import Foundation
 
-// The website's wording (app/web/src/lib/format.ts and the membership lines), so a class or a membership reads the
-// same in the app.
+// The website's wording, so a class or a membership reads the same in the app.
 
 extension ClassType {
     var label: String? {

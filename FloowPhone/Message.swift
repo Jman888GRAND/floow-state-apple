@@ -15,13 +15,12 @@ final class MessageModel {
         let otherwise: String
     }
 
-    static let classLines = Wording(own: [
+    static let classLines = Wording(own: Lines.with([
         "body_invalid": "Write a message of up to 5,000 characters.",
         "email_unverified": "Confirm your email address first, on your account page.",
         "rate_limited": "Too many messages sent. Try again later.",
         "demo_account": "This is the demo account, so it cannot send notes.",
-        "class_unknown": "This class is no longer in the library.",
-    ], otherwise: "Your message could not be sent. Please try again.")
+    ]), otherwise: "Your message could not be sent. Please try again.")
 
     static let noteLines = Wording(own: Lines.account.merging([
         "body_invalid": "Write a note of up to 5,000 characters.",

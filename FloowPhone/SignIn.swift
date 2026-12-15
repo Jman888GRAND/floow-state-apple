@@ -17,13 +17,10 @@ final class SignInModel {
     var busy = false
 
     private static let onHold = "We're checking your account after a service restore. Sign in with the email address you changed to most recently. If you can't, email hello@floowstatestudio.com."
-    private static let messages = [
+    private static let messages = Lines.with([
         "email_invalid": "Enter an email address like name@example.com.",
-        "rate_limited": "Too many codes requested. Try again later.",
-        "code_invalid": "That code is not right or has expired. Check the latest email, or send a new code.",
-        "too_many_tries": "Too many wrong codes. Send a new code and try again.",
         "account_on_hold": onHold,
-    ]
+    ])
 
     private var address: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -87,7 +84,7 @@ final class SignInModel {
             appleExpiresAt = issued.expiresAt
             appleNonce = issued.nonce
         } catch {
-            appleError = session.line(for: error, ["not_configured": "Sign in with Apple is not available yet. Use your email."],
+            appleError = session.line(for: error, Lines.with(["not_configured": "Sign in with Apple is not available yet. Use your email."]),
                                       otherwise: "Sign in with Apple did not start. Try again, or use your email.")
         }
     }

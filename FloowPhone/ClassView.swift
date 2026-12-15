@@ -167,7 +167,7 @@ struct ClassView: View {
             player?.restore(place)
             loadError = nil
         } catch {
-            loadError = session.line(for: error, ["class_unknown": "This class is no longer in the library."],
+            loadError = session.line(for: error, Lines.shared,
                                      otherwise: "This class could not load. Check your connection and pull down to try again.")
         }
     }
@@ -185,7 +185,7 @@ struct ClassView: View {
             }
         } catch {
             saveError = session.line(
-                for: error, ["demo_account": "This is the demo account, so it cannot save classes."],
+                for: error, Lines.with(["demo_account": "This is the demo account, so it cannot save classes."]),
                 otherwise: wasSaved ? "This class could not be removed from your saved classes. Try again."
                     : "This class could not be saved. Try again.")
         }
