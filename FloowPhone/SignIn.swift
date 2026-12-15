@@ -262,7 +262,7 @@ struct SignInView: View {
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                                 .submitLabel(.send)
-                                .onSubmit { Task { await model.sendCode(session) } }
+                                .onSubmit { Task { await sendCode() } }
                                 .field()
                                 .accessibilityLabel("Email")
                         }
@@ -270,7 +270,7 @@ struct SignInView: View {
                             Text(line).smallText()
                                 .accessibilityFocused($failed, equals: .email)
                         }
-                        Button { Task { await model.sendCode(session) } } label: {
+                        Button { Task { await sendCode() } } label: {
                             Text("Send code").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.primary)
@@ -292,7 +292,12 @@ struct SignInView: View {
                             Text(line).smallText()
                                 .accessibilityFocused($failed, equals: .code)
                         }
-                        Button { Task { await model.verify(session) } } label: {
+                        Button {
+                            Task {
+                                await model.verify(session)
+                                if model.codeError != nil { failed = .code }
+                            }
+                        } label: {
                             Text("Sign in").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.primary)
@@ -300,7 +305,7 @@ struct SignInView: View {
                         Button("Send a new code") {
                             Task {
                                 await model.resend(session)
-                                if model.codeError == nil { codeFocused = true }
+                                if model.codeError == nil { codeFocused = true } else { failed = .code }
                             }
                         }
                         .buttonStyle(.textLink)
@@ -322,9 +327,12 @@ struct SignInView: View {
                 .frame(maxWidth: .infinity, minHeight: 56)
                 .background(Palette.ground)
         }
-        // VoiceOver moves to a field's error as it appears
-        .onChange(of: model.emailError) { _, line in if line != nil { failed = .email } }
-        .onChange(of: model.codeError) { _, line in if line != nil { failed = .code } }
+    }
+
+    /// VoiceOver moves to the error after every failed try, the same error again included
+    private func sendCode() async {
+        await model.sendCode(session)
+        if model.emailError != nil { failed = .email }
     }
 
     private func retryApple() {
