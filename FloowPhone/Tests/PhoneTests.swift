@@ -395,6 +395,14 @@ struct PhoneTests {
         #expect(!session.deleted)
     }
 
+    @Test func theDemoAccountsRefusedPreviewIsNoWarning() async {
+        let session = Session.fixture(.demo, token: "tok")
+        let model = DeleteAccountModel()
+        await model.preview(session)
+        #expect(model.previewLines.isEmpty)
+        #expect(model.canDelete)
+    }
+
     @Test func deletingStillWorksWhenThePaidTimeCannotLoad() async throws {
         let session = Session.fixture(.member, token: "tok")
         let account = AccountModel()

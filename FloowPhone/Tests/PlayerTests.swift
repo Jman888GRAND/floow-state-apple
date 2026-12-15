@@ -568,6 +568,53 @@ extension PhoneTests {
         #expect(model.video.player?.currentItem != nil)
     }
 
+    @Test func aStreamThatFailsAfterCloseStartsAgainOnPlay() async throws {
+        let (model, _, _) = try await makePlayer("c-bi-1")
+        await model.play()
+        model.close()
+        let failed = model.video.player?.currentItem
+        model.streamFailed()
+        await model.play()
+        #expect(grants("c-bi-1").count == 1)
+        #expect(model.screen == .room)
+        let item = try #require(model.video.player?.currentItem)
+        #expect(item !== failed)
+        #expect(model.startAt == 754_000)
+    }
+
+    @Test func playAfterTheGrantRanOutGetsANewGrant() async throws {
+        let (model, clock, _) = try await makePlayer("c-bi-1")
+        await model.play()
+        let first = model.video.player?.currentItem
+        model.close()
+        clock.ms += 3_600_000
+        await model.play()
+        #expect(grants("c-bi-1").count == 2)
+        #expect(model.screen == .room)
+        #expect(model.video.player?.currentItem !== first)
+    }
+
+    @Test func aSecondClassOnTheTVWhileTheFirstStillLoadsFreesTheFirstPage() async throws {
+        let cast = FixtureCast()
+        cast.connect("Living room")
+        let (first, _, session) = try await makePlayer("c-bi-1", cast: cast)
+        cast.holdLoads = true
+        first.playOnTv()
+        try await until { cast.loads.count == 1 }
+
+        let second = PlayerModel(classId: "c-strength-1", session: session)
+        second.title = "Long strength"
+        second.playOnTv()
+        try await until { cast.loads.count == 2 }
+        // The first load is replaced: its page is free again and leaves the TV to the second
+        try await until { !first.busy }
+        #expect(first.watching == .none)
+        #expect(cast.detaches == 0)
+        cast.finishLoad()
+        try await until { second.watching == .tv }
+        #expect(cast.detaches == 0)
+    }
+
     @Test func muxDataIsOff() {
         #expect(Bundle.main.object(forInfoDictionaryKey: "FloowMuxEnvKey") == nil)
     }

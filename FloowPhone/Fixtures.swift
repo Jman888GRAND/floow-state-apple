@@ -212,8 +212,9 @@ final class FixtureAPI: URLProtocol {
             s.signedOutDevices.insert(String(path.dropFirst("/api/account/devices/".count)))
             return (200, #"{"signed_out":true}"#)
         case ("POST", "/api/account/delete"):
+            if demo { return refused }
             let confirm = request.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["confirm"] as? Bool
-            if confirm == true { return demo ? refused : (202, #"{"status":"deleting"}"#) }
+            if confirm == true { return (202, #"{"status":"deleting"}"#) }
             return (200, s.scenario == .member
                 ? #"{"cancel_instead":{"until":\#(paidThrough),"line":"Cancel instead and keep watching until 14 January"}}"#
                 : #"{"cancel_instead":null}"#)
@@ -370,8 +371,12 @@ final class FixtureCast: CastLink {
 
     func load(_ request: CastLoad) async throws {
         loads.append(request)
+        let mine = loads.count
         media = nil
+        // As in the SDK, a new load replaces one still waiting, which fails
+        finishLoad()
         if holdLoads { await withCheckedContinuation { pending = $0 } }
+        guard loads.count == mine else { throw CastFailed() }
         if let loadError { throw loadError }
         media = request.contentID
         guard plays else { return }

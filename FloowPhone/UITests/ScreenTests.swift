@@ -275,6 +275,8 @@ final class ScreenTests: XCTestCase {
         // It can be pressed once the paid time has been checked
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: delete)
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
+        // The API refuses the demo account's preview too: that is no reason to warn about paid time
+        XCTAssertFalse(app.staticTexts["We could not check whether you have paid time left. Deleting ends any paid time at once."].exists)
         delete.tap()
         XCTAssertTrue(app.staticTexts["This is the demo account, so it cannot be changed."].waitForExistence(timeout: 5))
         try check(app, "12 Demo delete account")
