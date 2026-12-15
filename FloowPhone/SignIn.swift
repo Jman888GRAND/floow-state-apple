@@ -20,36 +20,71 @@ final class SignInModel {
     private static let messages = Lines.with([
         "email_invalid": "Enter an email address like name@example.com.",
         "account_on_hold": onHold,
+        // On iOS this means a spent code or the address's hourly limit, when even a new code is refused
+        "too_many_tries": "Too many wrong codes. Send a new code. If that one does not work either, try again in an hour.",
     ])
 
     private var address: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    @ObservationIgnored private let wait: @MainActor (Duration) async throws -> Void
+    private let wait: @MainActor (Duration) async throws -> Void
 
     init(wait: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.wait = wait
     }
 
-    var canResend: Bool { false }
+    /// Send a new code waits 30 seconds after each code is sent
+    private var resendWaited = false
+    @ObservationIgnored private var resendWait: Task<Void, Never>?
 
-    func resend(_ session: Session) async {}
+    var canResend: Bool { resendWaited && !busy }
 
     func sendCode(_ session: Session) async {
         emailError = nil
         guard address.contains("@") else {
-            emailError = Self.messages["email_invalid"]
+            show(\.emailError, Self.messages["email_invalid"] ?? Lines.generic)
             return
         }
         busy = true
         defer { busy = false }
         do {
             _ = try await session.api.requestCode(CodeRequest(email: address))
-            sent = "We sent a code to \(address)."
+            codeSent("We sent a code to \(address).")
             appleError = nil
             step = .code
         } catch {
-            emailError = session.line(for: error, Self.messages, otherwise: Lines.generic)
+            show(\.emailError, session.line(for: error, Self.messages, otherwise: Lines.generic))
         }
+    }
+
+    func resend(_ session: Session) async {
+        codeError = nil
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await session.api.requestCode(CodeRequest(email: address))
+            code = ""
+            codeSent("We sent a new code to \(address).")
+        } catch {
+            show(\.codeError, session.line(for: error, Self.messages, otherwise: Lines.generic))
+        }
+    }
+
+    private func codeSent(_ line: String) {
+        sent = line
+        announce(line)
+        resendWaited = false
+        resendWait?.cancel()
+        resendWait = Task { [weak self, wait] in
+            try? await wait(.seconds(30))
+            guard !Task.isCancelled else { return }
+            self?.resendWaited = true
+        }
+    }
+
+    /// Shows an error line, and has VoiceOver read it when it is new.
+    private func show(_ line: ReferenceWritableKeyPath<SignInModel, String?>, _ text: String) {
+        if self[keyPath: line] != text { announce(text) }
+        self[keyPath: line] = text
     }
 
     func verify(_ session: Session) async {
@@ -60,7 +95,7 @@ final class SignInModel {
             _ = try await session.api.verifyCode(CodeVerifyRequest(email: address, code: code.filter { $0.isASCII && $0.isNumber }))
             session.didSignIn()
         } catch {
-            codeError = session.line(for: error, Self.messages, otherwise: Lines.generic)
+            show(\.codeError, session.line(for: error, Self.messages, otherwise: Lines.generic))
         }
     }
 
@@ -121,8 +156,8 @@ final class SignInModel {
                 applePolls = true
                 appleRetry = true
             }
-            appleError = session.line(for: error, Lines.with(["not_configured": "Sign in with Apple is not available yet. Use your email."]),
-                                      otherwise: "Sign in with Apple did not start. Try again, or use your email.")
+            show(\.appleError, session.line(for: error, Lines.with(["not_configured": "Sign in with Apple is not available yet. Use your email."]),
+                                            otherwise: "Sign in with Apple did not start. Try again, or use your email."))
         }
     }
 
@@ -144,8 +179,8 @@ final class SignInModel {
                 authorizationCode: credential.authorizationCode, nonce: nonce))
             session.didSignIn()
         } catch {
-            appleError = session.line(for: error, ["account_on_hold": Self.onHold],
-                                      otherwise: "Sign in with Apple did not work. Try again, or use your email.")
+            show(\.appleError, session.line(for: error, ["account_on_hold": Self.onHold],
+                                            otherwise: "Sign in with Apple did not work. Try again, or use your email."))
             await prepareApple(session)
         }
     }
@@ -153,7 +188,7 @@ final class SignInModel {
     /// Apple's sheet ended without a sign-in. The nonce was not spent, so it stays for the next try.
     func appleFailed(_ error: any Error) {
         if !error.isAppleCancel {
-            appleError = "Sign in with Apple did not work. Try again, or use your email."
+            show(\.appleError, "Sign in with Apple did not work. Try again, or use your email.")
         }
     }
 }
@@ -162,6 +197,10 @@ struct SignInView: View {
     @Environment(Session.self) private var session
     @Environment(\.scenePhase) private var scenePhase
     @State private var model = SignInModel()
+    @FocusState private var codeFocused: Bool
+    @AccessibilityFocusState private var failed: Failed?
+
+    private enum Failed { case email, code }
 
     var body: some View {
         @Bindable var model = model
@@ -169,31 +208,11 @@ struct SignInView: View {
             VStack(alignment: .leading, spacing: 24) {
                 Text("Sign in").pageTitle()
                 if let line = model.appleError {
-                    Text(line).smallText()
+                    ErrorBox(line: line, retry: model.appleRetry ? retryApple : nil)
                 }
                 switch model.step {
                 case .start:
                     VStack(alignment: .leading, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Email").fieldLabel()
-                            TextField("", text: $model.email)
-                                .textContentType(.emailAddress)
-                                .keyboardType(.emailAddress)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .submitLabel(.send)
-                                .onSubmit { Task { await model.sendCode(session) } }
-                                .field()
-                                .accessibilityLabel("Email")
-                        }
-                        if let line = model.emailError {
-                            Text(line).smallText()
-                        }
-                        Button { Task { await model.sendCode(session) } } label: {
-                            Text("Send code").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.primary)
-                        .disabled(model.busy)
                         // Apple's own button, black to sit with the ink buttons
                         SignInWithAppleButton(.signIn) { request in
                             model.configure(request)
@@ -227,10 +246,35 @@ struct SignInView: View {
                             // A nonce can run out while the app is in the background
                             if phase == .active { Task { await model.prepareApple(session) } }
                         }
-                        if model.appleRetry {
-                            Button("Try Sign in with Apple again") { Task { await model.prepareApple(session) } }
-                                .buttonStyle(.textLink)
+                        HStack(spacing: 16) {
+                            Hairline()
+                            Text("or").smallText()
+                            Hairline()
                         }
+                        Text("Sign in with the email your membership uses.")
+                            .bodyText()
+                            .fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Email").fieldLabel()
+                            TextField("", text: $model.email)
+                                .textContentType(.emailAddress)
+                                .keyboardType(.emailAddress)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .submitLabel(.send)
+                                .onSubmit { Task { await model.sendCode(session) } }
+                                .field()
+                                .accessibilityLabel("Email")
+                        }
+                        if let line = model.emailError {
+                            Text(line).smallText()
+                                .accessibilityFocused($failed, equals: .email)
+                        }
+                        Button { Task { await model.sendCode(session) } } label: {
+                            Text("Send code").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.primary)
+                        .disabled(model.busy)
                     }
                 case .code:
                     VStack(alignment: .leading, spacing: 16) {
@@ -240,17 +284,29 @@ struct SignInView: View {
                             TextField("", text: $model.code)
                                 .keyboardType(.numberPad)
                                 .textContentType(.oneTimeCode)
+                                .focused($codeFocused)
                                 .field()
                                 .accessibilityLabel("Code")
                         }
                         if let line = model.codeError {
                             Text(line).smallText()
+                                .accessibilityFocused($failed, equals: .code)
                         }
                         Button { Task { await model.verify(session) } } label: {
                             Text("Sign in").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.primary)
-                            .disabled(model.busy)
+                        .disabled(model.busy)
+                        Button("Send a new code") {
+                            Task {
+                                await model.resend(session)
+                                if model.codeError == nil { codeFocused = true }
+                            }
+                        }
+                        .buttonStyle(.textLink)
+                        .disabled(!model.canResend)
+                        // The text link has no look of its own for disabled
+                        .opacity(model.canResend ? 1 : 0.4)
                         Button("Use a different email") { model.restart() }
                             .buttonStyle(.textLink)
                     }
@@ -266,5 +322,12 @@ struct SignInView: View {
                 .frame(maxWidth: .infinity, minHeight: 56)
                 .background(Palette.ground)
         }
+        // VoiceOver moves to a field's error as it appears
+        .onChange(of: model.emailError) { _, line in if line != nil { failed = .email } }
+        .onChange(of: model.codeError) { _, line in if line != nil { failed = .code } }
+    }
+
+    private func retryApple() {
+        Task { await model.prepareApple(session) }
     }
 }
