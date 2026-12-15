@@ -48,7 +48,7 @@ public struct KeychainTokenStore: TokenStore {
     }
 
     public func delete() {
-        SecItemDelete(query as CFDictionary)
+        _ = SecItemDelete(query as CFDictionary)
     }
 }
 #endif
