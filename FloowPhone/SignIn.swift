@@ -205,10 +205,12 @@ struct SignInView: View {
                         .background(Color.black)
                         .disabled(model.busy || model.appleNonce == nil)
                         .task {
-                            // Keeps a usable nonce ready: a new one as each runs out, and again after a failed fetch
-                            while true {
-                                await model.prepareApple(session)
-                                guard let wait = model.appleNextFetch, (try? await Task.sleep(for: wait)) != nil else { return }
+                            // Keeps a usable nonce ready: a new one as each runs out, and again after a failure that
+                            // passes by itself. While it waits on Try again it only checks back, so a nonce fetched
+                            // from Try again is kept fresh too.
+                            await model.prepareApple(session)
+                            while (try? await Task.sleep(for: model.appleNextFetch ?? .seconds(5))) != nil {
+                                if model.appleNextFetch != nil { await model.prepareApple(session) }
                             }
                         }
                         .onChange(of: scenePhase) { _, phase in
