@@ -35,7 +35,17 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
     scheme:
       testTargets:
+        - FloowPhoneTests
         - FloowPhoneUITests
+  FloowPhoneTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [FloowPhone/Tests]
+    dependencies:
+      - target: FloowPhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.floowstate.phone.tests
   FloowPhoneUITests:
     type: bundle.ui-testing
     platform: iOS
