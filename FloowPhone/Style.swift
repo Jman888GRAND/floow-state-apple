@@ -127,7 +127,7 @@ struct Thumb: View {
 }
 
 /// Says a line to VoiceOver. The tests swap it for a spy.
-@MainActor var announcer: @MainActor (String) -> Void ={ AccessibilityNotification.Announcement($0).post() }
+@MainActor var announcer: @MainActor (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
 
 /// VoiceOver reads an error or confirmation once, when it appears.
 @MainActor func announce(_ line: String) {
@@ -137,7 +137,7 @@ struct Thumb: View {
 /// Something that failed: the line in a tinted box with a brass left edge, and Try again inside when it can be retried.
 struct ErrorBox: View {
     let line: String
-    var retry: (() -> Void)?
+    var retry: (@MainActor () -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -145,7 +145,7 @@ struct ErrorBox: View {
                 .bodyText()
                 .fixedSize(horizontal: false, vertical: true)
             if let retry {
-                Button("Try again", action: retry)
+                Button("Try again") { retry() }
                     .buttonStyle(.primary)
             }
         }
