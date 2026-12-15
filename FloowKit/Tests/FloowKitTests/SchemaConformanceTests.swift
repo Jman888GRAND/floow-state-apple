@@ -30,7 +30,11 @@ private let routeModels: [String: RouteModels] = [
     "POST /api/account/apple/link": .init(request: model(CodeBody.self), responses: ["200": model(AppleLinked.self)]),
     "POST /api/account/apple/native": .init(request: model(AppleProofRequest.self), responses: ["200": model(AppleProof.self)]),
     "POST /api/account/delete": .init(request: model(DeleteAccountRequest.self), responses: [
-        "200": model(DeleteAccountResponse.self), "202": model(DeleteAccountAccepted.self),
+        "200": { node, at in
+            checkModel(DeleteAccountResponse.self, node, at)
+            checkModel(CancelInstead.self, node["properties"]?["cancel_instead"] ?? .null, "\(at).cancel_instead")
+        },
+        "202": model(DeleteAccountAccepted.self),
     ]),
     "GET /api/account/devices": .init(responses: ["200": model(DevicesResponse.self)]),
     "DELETE /api/account/devices/:sessionId": .init(responses: ["200": model(SignedOut.self)]),
@@ -70,21 +74,38 @@ private let routeModels: [String: RouteModels] = [
     "POST /api/tv/confirm": .init(request: model(UserCodeBody.self), responses: ["200": model(TVConfirmed.self)]),
 ]
 
+struct EnumModel: Sendable {
+    let cases: [String]          // the listed cases, without the catch-all
+    let catchesUnknown: Bool     // a value outside the schema decodes as `unknown`
+    let locations: [String]
+}
+
+private func enumModel<E: CaseIterable & RawRepresentable<String> & Codable & Equatable>(
+    _ type: E.Type, _ locations: [String]
+) -> EnumModel {
+    let fallback = try? JSONDecoder().decode(E.self, from: Data(#""not_in_schema""#.utf8))
+    return EnumModel(cases: E.allCases.filter { $0 != fallback }.map(\.rawValue),
+                     catchesUnknown: fallback?.rawValue == "unknown", locations: locations)
+}
+
 // Each Swift enum and every place in the schema that uses it.
-private let enumModels: [(cases: [String], locations: [String])] = [
-    (ClassType.allCases.map(\.rawValue), ["ClassSummary.type", "ClassDetail.type", "GET /api/classes query.type"]),
-    (ClientKind.allCases.map(\.rawValue), ["AppOpenProps.client", "Device.client"]),
-    (CastTarget.allCases.map(\.rawValue), ["CastStartProps.target", "POST /api/play/:classId request.casting"]),
-    (EndScreenChoice.allCases.map(\.rawValue), ["EndScreenProps.choice"]),
-    (MemberStatus.allCases.map(\.rawValue), ["Me.status"]),
-    (SubscriptionStatus.allCases.map(\.rawValue), ["Subscription.status"]),
-    (Plan.allCases.map(\.rawValue), ["Subscription.plan", "Subscription.pending_plan"]),
-    (Currency.allCases.map(\.rawValue), ["Subscription.currency"]),
-    (AppleProofPurpose.allCases.map(\.rawValue), ["POST /api/account/apple/native request.purpose"]),
-    (DeletingStatus.allCases.map(\.rawValue), ["POST /api/account/delete 202.status"]),
-    (TVClient.allCases.map(\.rawValue), ["POST /api/auth/tv/confirm-lookup 200.client"]),
-    (MessageKind.allCases.map(\.rawValue), ["POST /api/messages request.kind"]),
+let enumModels: [EnumModel] = [
+    enumModel(ClassType.self, ["ClassSummary.type", "ClassDetail.type", "GET /api/classes query.type"]),
+    enumModel(ClientKind.self, ["AppOpenProps.client"]),
+    enumModel(DeviceClient.self, ["Device.client"]),
+    enumModel(CastTarget.self, ["CastStartProps.target", "POST /api/play/:classId request.casting"]),
+    enumModel(EndScreenChoice.self, ["EndScreenProps.choice"]),
+    enumModel(MemberStatus.self, ["Me.status"]),
+    enumModel(SubscriptionStatus.self, ["Subscription.status"]),
+    enumModel(Plan.self, ["Subscription.plan", "Subscription.pending_plan"]),
+    enumModel(Currency.self, ["Subscription.currency"]),
+    enumModel(AppleProofPurpose.self, ["POST /api/account/apple/native request.purpose"]),
+    enumModel(DeletingStatus.self, ["POST /api/account/delete 202.status"]),
+    enumModel(TVClient.self, ["POST /api/auth/tv/confirm-lookup 200.client"]),
+    enumModel(MessageKind.self, ["POST /api/messages request.kind"]),
 ]
+
+let unknownCatchingLocations: Set<String> = Set(enumModels.filter(\.catchesUnknown).flatMap(\.locations))
 
 private func checkEvent(_ node: JSONValue, _ at: String) {
     let branches = node["oneOf"]?.array ?? []
@@ -141,11 +162,15 @@ extension JSONValue: ExpressibleByStringLiteral, ExpressibleByDictionaryLiteral 
         let schemaEnums = Schema.enumLocations().filter { !$0.key.hasPrefix("POST /api/events") }
         let listed = enumModels.flatMap(\.locations)
         #expect(Set(listed) == Set(schemaEnums.keys))
-        for (cases, locations) in enumModels {
-            #expect(cases.count == Set(cases).count)
-            for location in locations {
-                #expect(schemaEnums[location] == Set(cases), "\(location) enum differs")
+        let responseShapes = Schema.responseShapes()
+        for model in enumModels {
+            #expect(model.cases.count == Set(model.cases).count)
+            for location in model.locations {
+                #expect(schemaEnums[location] == Set(model.cases), "\(location) enum differs")
             }
+            // An enum the API sends back catches values added later; an enum only the app sends rejects them.
+            let received = model.locations.contains { Schema.isResponse($0, responseShapes: responseShapes) }
+            #expect(model.catchesUnknown == received, "\(model.locations): catches unknown values should be \(received)")
         }
     }
 

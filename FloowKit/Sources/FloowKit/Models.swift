@@ -6,11 +6,24 @@ import Foundation
 
 // MARK: Enums
 
-public enum ClassType: String, Codable, CaseIterable, Sendable {
+/// An enum the API sends back. A value added on the server after this app shipped decodes as `unknown`
+/// rather than failing the whole response.
+public protocol UnknownCatching: RawRepresentable<String>, Decodable {
+    static var unknown: Self { get }
+}
+
+extension UnknownCatching {
+    public init(from decoder: any Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
+}
+
+public enum ClassType: String, Codable, CaseIterable, Sendable, UnknownCatching {
     case bodyIntelligence = "body_intelligence"
     case strength
     case breathwork
     case sound
+    case unknown
 }
 
 public enum ClientKind: String, Codable, CaseIterable, Sendable {
@@ -20,9 +33,18 @@ public enum ClientKind: String, Codable, CaseIterable, Sendable {
     case tvos
 }
 
-public enum TVClient: String, Codable, CaseIterable, Sendable {
+public enum DeviceClient: String, Codable, CaseIterable, Sendable, UnknownCatching {
+    case web
+    case tvWeb = "tv_web"
+    case ios
+    case tvos
+    case unknown
+}
+
+public enum TVClient: String, Codable, CaseIterable, Sendable, UnknownCatching {
     case tvos
     case tvWeb = "tv_web"
+    case unknown
 }
 
 public enum CastTarget: String, Codable, CaseIterable, Sendable {
@@ -35,12 +57,13 @@ public enum EndScreenChoice: String, Codable, CaseIterable, Sendable {
     case done
 }
 
-public enum MemberStatus: String, Codable, CaseIterable, Sendable {
+public enum MemberStatus: String, Codable, CaseIterable, Sendable, UnknownCatching {
     case active
     case deleting
+    case unknown
 }
 
-public enum SubscriptionStatus: String, Codable, CaseIterable, Sendable {
+public enum SubscriptionStatus: String, Codable, CaseIterable, Sendable, UnknownCatching {
     case trialing
     case active
     case pastDue = "past_due"
@@ -52,16 +75,19 @@ public enum SubscriptionStatus: String, Codable, CaseIterable, Sendable {
     case refunded
     case disputed
     case comp
+    case unknown
 }
 
-public enum Plan: String, Codable, CaseIterable, Sendable {
+public enum Plan: String, Codable, CaseIterable, Sendable, UnknownCatching {
     case monthly
     case yearly
+    case unknown
 }
 
-public enum Currency: String, Codable, CaseIterable, Sendable {
+public enum Currency: String, Codable, CaseIterable, Sendable, UnknownCatching {
     case aud = "AUD"
     case usd = "USD"
+    case unknown
 }
 
 public enum AppleProofPurpose: String, Codable, CaseIterable, Sendable {
@@ -69,8 +95,9 @@ public enum AppleProofPurpose: String, Codable, CaseIterable, Sendable {
     case link
 }
 
-public enum DeletingStatus: String, Codable, CaseIterable, Sendable {
+public enum DeletingStatus: String, Codable, CaseIterable, Sendable, UnknownCatching {
     case deleting
+    case unknown
 }
 
 public enum MessageKind: String, Codable, CaseIterable, Sendable {
@@ -119,7 +146,7 @@ public struct ClassDetail: Codable, Equatable, Sendable {
 
 public struct Device: Codable, Equatable, Sendable {
     public let id: String
-    public let client: ClientKind
+    public let client: DeviceClient
     public let label: String?
     public let createdAt: Int
     public let lastSeenAt: Int

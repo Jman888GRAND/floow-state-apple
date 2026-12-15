@@ -108,6 +108,29 @@ enum Schema {
         }
     }
 
+    // Shapes that can come back from the API, directly or inside another shape.
+    static func responseShapes() -> Set<String> {
+        var found: Set<String> = []
+        func walk(_ node: JSONValue) {
+            if let ref = node["ref"]?.string, found.insert(ref).inserted, let shape = shapes[ref] { walk(shape) }
+            for child in (node["properties"]?.object ?? [:]).values { walk(child) }
+            if let items = node["items"] { walk(items) }
+        }
+        for route in routes.values {
+            for response in (route["responses"]?.object ?? [:]).values { walk(response) }
+        }
+        return found
+    }
+
+    /// Whether an enumLocations key is inside something the API sends back.
+    static func isResponse(_ location: String, responseShapes: Set<String>) -> Bool {
+        let parts = location.split(separator: " ")
+        if parts.count == 3 {
+            return Int(parts[2].prefix { $0 != "." }) != nil
+        }
+        return responseShapes.contains(String(location.prefix { $0 != "." }))
+    }
+
     // Every enum in the schema, keyed by where it sits: "Shape.prop" or "METHOD /path part.prop".
     static func enumLocations() -> [String: Set<String>] {
         var out: [String: Set<String>] = [:]
@@ -164,7 +187,12 @@ func checkModel<T: Codable>(_ type: T.Type, _ node: JSONValue, _ at: String,
             }
             var unknown = full
             unknown[key] = .string("not_in_schema")
-            #expect(decoded(T.self, unknown) == nil, "\(name).\(key) accepts a value outside the enum", sourceLocation: sourceLocation)
+            if unknownCatchingLocations.contains("\(node["ref"]?.string ?? at).\(key)") {
+                #expect(decoded(T.self, unknown).flatMap(json)?[key] == .string("unknown"),
+                        "\(name).\(key): a value outside the enum should decode as unknown", sourceLocation: sourceLocation)
+            } else {
+                #expect(decoded(T.self, unknown) == nil, "\(name).\(key) accepts a value outside the enum", sourceLocation: sourceLocation)
+            }
         }
     }
 }
