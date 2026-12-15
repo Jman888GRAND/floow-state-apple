@@ -1,0 +1,2005 @@
+{
+  "routes": [
+    {
+      "method": "POST",
+      "path": "/api/account/apple/link",
+      "request": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "linked": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "linked"
+          ]
+        }
+      },
+      "errors": {
+        "400": [
+          "code_invalid"
+        ],
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "apple_proof_required",
+          "email_unverified",
+          "deleting",
+          "demo_account"
+        ],
+        "409": [
+          "apple_id_in_use"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "429": [
+          "too_many_tries"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/apple/native",
+      "request": {
+        "type": "object",
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "step_up",
+              "link"
+            ]
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "identity_token": {
+            "type": "string"
+          },
+          "authorization_code": {
+            "type": "string"
+          },
+          "nonce": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "purpose",
+          "client_id",
+          "identity_token",
+          "authorization_code",
+          "nonce"
+        ]
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "proof_until": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "proof_until"
+          ]
+        }
+      },
+      "errors": {
+        "400": [
+          "purpose_invalid",
+          "client_mismatch"
+        ],
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked",
+          "apple_token_invalid"
+        ],
+        "403": [
+          "email_unverified",
+          "apple_not_linked",
+          "deleting",
+          "demo_account"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "429": [
+          "rate_limited"
+        ],
+        "503": [
+          "not_configured",
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/delete",
+      "request": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "cancel_instead": {
+              "type": "object",
+              "nullable": true,
+              "properties": {
+                "until": {
+                  "type": "integer"
+                },
+                "line": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "until",
+                "line"
+              ]
+            }
+          },
+          "required": [
+            "cancel_instead"
+          ]
+        },
+        "202": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "deleting"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ]
+        }
+      },
+      "errors": {
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "step_up_required",
+          "deleting",
+          "demo_account"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "503": [
+          "journal_unavailable",
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/account/devices",
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "devices": {
+              "type": "array",
+              "items": {
+                "ref": "Device"
+              }
+            }
+          },
+          "required": [
+            "devices"
+          ]
+        }
+      },
+      "errors": {
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "deleting"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/account/devices/:sessionId",
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "signed_out": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "signed_out"
+          ]
+        }
+      },
+      "errors": {
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "step_up_required",
+          "deleting",
+          "demo_account"
+        ],
+        "404": [
+          "device_unknown"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/email/confirm",
+      "request": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "email": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "email"
+          ]
+        }
+      },
+      "errors": {
+        "400": [
+          "code_invalid"
+        ],
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "step_up_required",
+          "deleting",
+          "demo_account"
+        ],
+        "409": [
+          "email_in_use"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "429": [
+          "too_many_tries"
+        ],
+        "503": [
+          "journal_unavailable",
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/email/start",
+      "request": {
+        "type": "object",
+        "properties": {
+          "new_email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "new_email"
+        ]
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "sent": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "sent"
+          ]
+        }
+      },
+      "errors": {
+        "400": [
+          "email_invalid",
+          "email_unchanged"
+        ],
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "step_up_required",
+          "deleting",
+          "demo_account"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "429": [
+          "rate_limited"
+        ],
+        "503": [
+          "not_configured",
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/apple/native",
+      "request": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "identity_token": {
+            "type": "string"
+          },
+          "authorization_code": {
+            "type": "string"
+          },
+          "nonce": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_id",
+          "identity_token",
+          "authorization_code",
+          "nonce"
+        ]
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string"
+            },
+            "member": {
+              "ref": "Me"
+            },
+            "created": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "token",
+            "member",
+            "created"
+          ]
+        }
+      },
+      "errors": {
+        "400": [
+          "client_mismatch"
+        ],
+        "401": [
+          "apple_token_invalid"
+        ],
+        "403": [
+          "account_on_hold",
+          "deleting",
+          "native_only",
+          "origin_with_native_client",
+          "cookie_refused"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "429": [
+          "rate_limited"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/apple/nonce",
+      "request": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_id"
+        ]
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "nonce": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "nonce",
+            "expires_at"
+          ]
+        }
+      },
+      "errors": {
+        "400": [
+          "client_invalid"
+        ],
+        "403": [
+          "native_only",
+          "origin_with_native_client",
+          "cookie_refused"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "429": [
+          "rate_limited"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/code/request",
+      "request": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "sent": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "sent"
+          ]
+        }
+      },
+      "errors": {
+        "400": [
+          "email_invalid"
+        ],
+        "403": [
+          "origin_with_native_client",
+          "cookie_refused"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "429": [
+          "rate_limited"
+        ],
+        "503": [
+          "not_configured",
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/code/verify",
+      "request": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "code"
+        ]
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string"
+            },
+            "member": {
+              "ref": "Me"
+            }
+          },
+          "required": [
+            "token",
+            "member"
+          ]
+        }
+      },
+      "errors": {
+        "400": [
+          "code_invalid"
+        ],
+        "403": [
+          "account_on_hold",
+          "deleting",
+          "origin_with_native_client",
+          "cookie_refused"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "429": [
+          "too_many_tries"
+        ],
+        "503": [
+          "journal_unavailable",
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/sign-out",
+      "request": {
+        "type": "object",
+        "properties": {}
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "signed_out": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "signed_out"
+          ]
+        }
+      },
+      "errors": {
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "deleting"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/sign-out-everywhere",
+      "request": {
+        "type": "object",
+        "properties": {}
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "signed_out": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "signed_out"
+          ]
+        }
+      },
+      "errors": {
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "step_up_required",
+          "deleting",
+          "demo_account"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/step-up/request",
+      "request": {
+        "type": "object",
+        "properties": {}
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "sent": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "sent"
+          ]
+        }
+      },
+      "errors": {
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "email_unverified",
+          "deleting",
+          "demo_account"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "429": [
+          "rate_limited"
+        ],
+        "503": [
+          "not_configured",
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/step-up/verify",
+      "request": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "step_up_until": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "step_up_until"
+          ]
+        }
+      },
+      "errors": {
+        "400": [
+          "code_invalid"
+        ],
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "deleting",
+          "demo_account"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "429": [
+          "too_many_tries"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/tv/confirm-lookup",
+      "request": {
+        "type": "object",
+        "properties": {
+          "user_code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_code"
+        ]
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "user_code": {
+              "type": "string"
+            },
+            "client": {
+              "type": "string",
+              "enum": [
+                "tvos",
+                "tv_web"
+              ]
+            },
+            "expires_at": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "user_code",
+            "client",
+            "expires_at"
+          ]
+        }
+      },
+      "errors": {
+        "403": [
+          "origin_with_native_client",
+          "cookie_refused"
+        ],
+        "404": [
+          "code_unknown"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "429": [
+          "rate_limited"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/tv/poll",
+      "request": {
+        "type": "object",
+        "properties": {
+          "device_code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_code"
+        ]
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string"
+            },
+            "member": {
+              "ref": "Me"
+            }
+          },
+          "required": [
+            "member"
+          ]
+        }
+      },
+      "errors": {
+        "400": [
+          "authorization_pending",
+          "slow_down",
+          "expired_token"
+        ],
+        "403": [
+          "account_on_hold",
+          "origin_with_native_client",
+          "cookie_refused"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/tv/start",
+      "request": {
+        "type": "object",
+        "properties": {}
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "device_code": {
+              "type": "string"
+            },
+            "user_code": {
+              "type": "string"
+            },
+            "verification_uri": {
+              "type": "string"
+            },
+            "expires_in": {
+              "type": "integer"
+            },
+            "interval": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "device_code",
+            "user_code",
+            "verification_uri",
+            "expires_in",
+            "interval"
+          ]
+        }
+      },
+      "errors": {
+        "403": [
+          "tv_only",
+          "origin_with_native_client",
+          "cookie_refused"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "429": [
+          "rate_limited"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/classes",
+      "query": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "body_intelligence",
+              "strength",
+              "breathwork",
+              "sound"
+            ]
+          },
+          "body_area": {
+            "type": "string"
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "classes": {
+              "type": "array",
+              "items": {
+                "ref": "ClassSummary"
+              }
+            }
+          },
+          "required": [
+            "classes"
+          ]
+        }
+      },
+      "errors": {
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/classes/:id",
+      "responses": {
+        "200": {
+          "ref": "ClassDetail"
+        }
+      },
+      "errors": {
+        "404": [
+          "class_unknown"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/events",
+      "request": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "enum": [
+                  "app_open"
+                ]
+              },
+              "props": {
+                "ref": "AppOpenProps"
+              }
+            },
+            "required": [
+              "name",
+              "props"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "enum": [
+                  "cast_start"
+                ]
+              },
+              "props": {
+                "ref": "CastStartProps"
+              }
+            },
+            "required": [
+              "name",
+              "props"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "enum": [
+                  "playback_error"
+                ]
+              },
+              "props": {
+                "ref": "PlaybackErrorProps"
+              }
+            },
+            "required": [
+              "name",
+              "props"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "enum": [
+                  "end_screen"
+                ]
+              },
+              "props": {
+                "ref": "EndScreenProps"
+              }
+            },
+            "required": [
+              "name",
+              "props"
+            ]
+          }
+        ]
+      },
+      "responses": {
+        "202": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      "errors": {
+        "400": [
+          "event_unknown",
+          "field_not_allowed"
+        ],
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "deleting",
+          "demo_account"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "429": [
+          "rate_limited"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/me",
+      "responses": {
+        "200": {
+          "ref": "Me"
+        }
+      },
+      "errors": {
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "deleting"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/messages",
+      "request": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "class",
+              "general"
+            ]
+          },
+          "class_id": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "body"
+        ]
+      },
+      "responses": {
+        "201": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        }
+      },
+      "errors": {
+        "400": [
+          "body_invalid"
+        ],
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "email_unverified",
+          "deleting",
+          "demo_account"
+        ],
+        "404": [
+          "class_unknown"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "429": [
+          "rate_limited"
+        ],
+        "503": [
+          "not_configured",
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/play/:classId",
+      "request": {
+        "type": "object",
+        "properties": {
+          "casting": {
+            "type": "string",
+            "enum": [
+              "chromecast",
+              "airplay"
+            ]
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "play_id": {
+              "type": "string"
+            },
+            "playback_id": {
+              "type": "string"
+            },
+            "playback_token": {
+              "type": "string"
+            },
+            "report_credential": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "play_id",
+            "playback_id",
+            "playback_token",
+            "report_credential",
+            "expires_at"
+          ]
+        }
+      },
+      "errors": {
+        "400": [
+          "casting_invalid"
+        ],
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "no_access",
+          "deleting"
+        ],
+        "404": [
+          "class_unknown"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "503": [
+          "mux_unavailable",
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/plays/:playId/report",
+      "request": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer"
+          },
+          "position_ms": {
+            "type": "integer"
+          },
+          "played_ms_delta": {
+            "type": "integer"
+          },
+          "final": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "seq",
+          "position_ms",
+          "played_ms_delta"
+        ]
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "accepted": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "accepted"
+          ]
+        }
+      },
+      "errors": {
+        "400": [
+          "report_invalid"
+        ],
+        "401": [
+          "session_revoked",
+          "credential_missing",
+          "credential_invalid",
+          "credential_expired"
+        ],
+        "403": [
+          "deleting",
+          "credential_other_play"
+        ],
+        "404": [
+          "play_unknown"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/practice",
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "history": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "play_id": {
+                    "type": "string"
+                  },
+                  "class_id": {
+                    "type": "string"
+                  },
+                  "started_at": {
+                    "type": "integer"
+                  },
+                  "played_ms": {
+                    "type": "integer"
+                  },
+                  "completed": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "play_id",
+                  "class_id",
+                  "started_at",
+                  "played_ms",
+                  "completed"
+                ]
+              }
+            },
+            "saved": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "progress": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "class_id": {
+                    "type": "string"
+                  },
+                  "position_ms": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "class_id",
+                  "position_ms"
+                ]
+              }
+            }
+          },
+          "required": [
+            "history",
+            "saved",
+            "progress"
+          ]
+        }
+      },
+      "errors": {
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "deleting"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/progress/:classId",
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "position_ms": {
+              "type": "integer",
+              "nullable": true
+            },
+            "finished": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "position_ms",
+            "finished"
+          ]
+        }
+      },
+      "errors": {
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "deleting"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/saved/:classId",
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "saved": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "saved"
+          ]
+        }
+      },
+      "errors": {
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "deleting",
+          "demo_account"
+        ],
+        "404": [
+          "class_unknown"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/saved/:classId",
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "saved": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "saved"
+          ]
+        }
+      },
+      "errors": {
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "deleting",
+          "demo_account"
+        ],
+        "404": [
+          "class_unknown"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/series",
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "series": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "class_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "description",
+                  "class_ids"
+                ]
+              }
+            }
+          },
+          "required": [
+            "series"
+          ]
+        }
+      },
+      "errors": {
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/today",
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "class": {
+              "ref": "ClassSummary",
+              "nullable": true
+            }
+          },
+          "required": [
+            "class"
+          ]
+        }
+      },
+      "errors": {
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "deleting"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/tv/confirm",
+      "request": {
+        "type": "object",
+        "properties": {
+          "user_code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_code"
+        ]
+      },
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "confirmed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "confirmed"
+          ]
+        }
+      },
+      "errors": {
+        "401": [
+          "session_missing",
+          "session_invalid",
+          "session_revoked"
+        ],
+        "403": [
+          "deleting"
+        ],
+        "404": [
+          "code_unknown"
+        ],
+        "409": [
+          "code_used"
+        ],
+        "415": [
+          "json_required"
+        ],
+        "429": [
+          "rate_limited"
+        ],
+        "503": [
+          "maintenance"
+        ]
+      }
+    }
+  ],
+  "shapes": {
+    "AppOpenProps": {
+      "type": "object",
+      "properties": {
+        "client": {
+          "type": "string",
+          "enum": [
+            "web",
+            "tv_web",
+            "ios",
+            "tvos"
+          ]
+        }
+      },
+      "required": [
+        "client"
+      ]
+    },
+    "CastStartProps": {
+      "type": "object",
+      "properties": {
+        "class_id": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string",
+          "enum": [
+            "chromecast",
+            "airplay"
+          ]
+        }
+      },
+      "required": [
+        "class_id",
+        "target"
+      ]
+    },
+    "ClassDetail": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "body_intelligence",
+            "strength",
+            "breathwork",
+            "sound"
+          ]
+        },
+        "body_area": {
+          "type": "string",
+          "nullable": true
+        },
+        "duration_s": {
+          "type": "integer",
+          "nullable": true
+        },
+        "kit": {
+          "type": "string",
+          "nullable": true
+        },
+        "published_at": {
+          "type": "integer"
+        },
+        "description": {
+          "type": "string",
+          "nullable": true
+        },
+        "series_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "type",
+        "body_area",
+        "duration_s",
+        "kit",
+        "published_at",
+        "description",
+        "series_ids"
+      ]
+    },
+    "ClassSummary": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "body_intelligence",
+            "strength",
+            "breathwork",
+            "sound"
+          ]
+        },
+        "body_area": {
+          "type": "string",
+          "nullable": true
+        },
+        "duration_s": {
+          "type": "integer",
+          "nullable": true
+        },
+        "kit": {
+          "type": "string",
+          "nullable": true
+        },
+        "published_at": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "type",
+        "body_area",
+        "duration_s",
+        "kit",
+        "published_at"
+      ]
+    },
+    "Device": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "client": {
+          "type": "string",
+          "enum": [
+            "web",
+            "tv_web",
+            "ios",
+            "tvos"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "nullable": true
+        },
+        "created_at": {
+          "type": "integer"
+        },
+        "last_seen_at": {
+          "type": "integer"
+        },
+        "current": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "client",
+        "label",
+        "created_at",
+        "last_seen_at",
+        "current"
+      ]
+    },
+    "EndScreenProps": {
+      "type": "object",
+      "properties": {
+        "class_id": {
+          "type": "string"
+        },
+        "choice": {
+          "type": "string",
+          "enum": [
+            "next",
+            "done"
+          ]
+        }
+      },
+      "required": [
+        "class_id",
+        "choice"
+      ]
+    },
+    "Me": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string",
+          "nullable": true
+        },
+        "email_verified": {
+          "type": "boolean"
+        },
+        "apple_linked": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "deleting"
+          ]
+        },
+        "is_demo": {
+          "type": "boolean"
+        },
+        "access": {
+          "type": "boolean"
+        },
+        "subscription": {
+          "ref": "Subscription",
+          "nullable": true
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "email_verified",
+        "apple_linked",
+        "status",
+        "is_demo",
+        "access",
+        "subscription"
+      ]
+    },
+    "PlaybackErrorProps": {
+      "type": "object",
+      "properties": {
+        "class_id": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "class_id",
+        "error"
+      ]
+    },
+    "Subscription": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "trialing",
+            "active",
+            "past_due",
+            "unpaid",
+            "pause_scheduled",
+            "paused",
+            "cancelled",
+            "ended",
+            "refunded",
+            "disputed",
+            "comp"
+          ]
+        },
+        "plan": {
+          "type": "string",
+          "nullable": true,
+          "enum": [
+            "monthly",
+            "yearly"
+          ]
+        },
+        "currency": {
+          "type": "string",
+          "nullable": true,
+          "enum": [
+            "AUD",
+            "USD"
+          ]
+        },
+        "amount": {
+          "type": "integer",
+          "nullable": true
+        },
+        "paid_through": {
+          "type": "integer",
+          "nullable": true
+        },
+        "trial_ends_at": {
+          "type": "integer",
+          "nullable": true
+        },
+        "grace_until": {
+          "type": "integer",
+          "nullable": true
+        },
+        "pause_starts_at": {
+          "type": "integer",
+          "nullable": true
+        },
+        "pause_resumes_at": {
+          "type": "integer",
+          "nullable": true
+        },
+        "pending_plan": {
+          "type": "string",
+          "nullable": true,
+          "enum": [
+            "monthly",
+            "yearly"
+          ]
+        },
+        "pending_plan_from": {
+          "type": "integer",
+          "nullable": true
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "status",
+        "plan",
+        "currency",
+        "amount",
+        "paid_through",
+        "trial_ends_at",
+        "grace_until",
+        "pause_starts_at",
+        "pause_resumes_at",
+        "pending_plan",
+        "pending_plan_from",
+        "lines"
+      ]
+    }
+  }
+}
