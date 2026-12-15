@@ -247,8 +247,9 @@ final class PlayerModel {
     func close() {
         _ = attempt()
         choosing = nil
+        // The time played here is reported and the reporter stops; Play here starts a new one from a playing event
         if watching == .local {
-            resumeMs = localMs
+            pauseHere()
             watching = .none
         }
         video.player?.pause()
@@ -361,7 +362,7 @@ final class PlayerModel {
         }
     }
 
-    /// The class stops playing here as it goes to the TV, keeping its place.
+    /// The class stops playing here, keeping its place, for Close or the TV.
     private func pauseHere() {
         guard watching == .local else { return }
         resumeMs = localMs
