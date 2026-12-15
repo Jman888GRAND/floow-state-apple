@@ -348,7 +348,11 @@ final class ScreenTests: XCTestCase {
         continueAfterFailure = false
         let app = launch("member", arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
         try signIn(app, "member@example.com", screenshots: false)
-        app.buttons["Play Morning flow"].tap()
+        // Large text makes the move from sign-in to Today slower: the tap waits until the button can take it
+        let open = app.buttons["Play Morning flow"]
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: open)
+        XCTAssertEqual(XCTWaiter.wait(for: [hittable], timeout: 5), .completed)
+        open.tap()
         XCTAssertTrue(element(app, "class-page").waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5))
         try check(app, "21 Class at accessibility XL")

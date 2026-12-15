@@ -1,6 +1,7 @@
 import FloowKit
 import Observation
 import SwiftUI
+import UIKit
 
 /// A message to a person: about a class from its page, or a note to us from Account.
 @MainActor @Observable
@@ -76,6 +77,10 @@ struct MessageField: View {
                     // Wait for the keyboard to finish rising, so the button lands above it
                     guard focused, (try? await Task.sleep(for: .milliseconds(400))) != nil else { return }
                     withAnimation { proxy.scrollTo(Self.send, anchor: .bottom) }
+                }
+                // Again once the keyboard is fully up: on a slow phone it is still rising after the wait above
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                    if focused { withAnimation { proxy.scrollTo(Self.send, anchor: .bottom) } }
                 }
             if let line = model.errorLine {
                 Text(line).smallText()
