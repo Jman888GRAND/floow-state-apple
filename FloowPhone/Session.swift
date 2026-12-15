@@ -1,0 +1,85 @@
+import FloowKit
+import Foundation
+import Observation
+
+enum Place: Hashable {
+    case today, classes, practice, account
+}
+
+struct ClassRoute: Hashable {
+    let id: String
+}
+
+/// The signed-in member's session: the API, where the token is kept, and which place the app shows.
+@MainActor @Observable
+final class Session {
+    let api: APIClient
+    let tokens: any TokenStore
+    let apple: AppleAuthorizer
+    let stepUp: StepUp
+    var signedIn: Bool
+    var place = Place.today
+    /// The account was just deleted: the app says so instead of showing sign-in.
+    var deleted = false
+
+    init(tokens: any TokenStore, urlSession: URLSession = .shared) {
+        self.tokens = tokens
+        api = APIClient(client: .ios, tokens: tokens, session: urlSession)
+        apple = AppleAuthorizer()
+        stepUp = StepUp()
+        signedIn = tokens.read() != nil
+    }
+
+    static func live() -> Session {
+        #if DEBUG
+        if let scenario = ProcessInfo.processInfo.environment["FLOOW_FIXTURES"].flatMap(FixtureAPI.Scenario.init(rawValue:)) {
+            return fixture(scenario)
+        }
+        #endif
+        return Session(tokens: KeychainTokenStore())
+    }
+
+    func didSignIn() {
+        place = .today
+        deleted = false
+        signedIn = true
+    }
+
+    func signedOut() {
+        tokens.delete()
+        signedIn = false
+    }
+
+    func accountDeleted() {
+        tokens.delete()
+        deleted = true
+        signedIn = false
+    }
+
+    private static let signedOutCodes: Set<String> = ["session_missing", "session_invalid", "session_revoked"]
+
+    /// The line to show when a call fails: the screen's own line for the API's error code, the maintenance line
+    /// while a restore runs, otherwise `otherwise`. A session the API no longer accepts signs the app out.
+    func line(for error: any Error, _ own: [String: String] = [:], otherwise: String) -> String {
+        guard let error = error as? APIError, let code = error.code else { return otherwise }
+        if error.status == 401 && Self.signedOutCodes.contains(code) { signedOut() }
+        if let line = own[code] { return line }
+        return code == "maintenance" ? "floow state is down for maintenance. Try again later." : otherwise
+    }
+}
+
+enum Lines {
+    static let generic = "Something went wrong. Please try again."
+
+    static let account: [String: String] = [
+        "step_up_required": "Confirm it is you, then try again.",
+        "email_unverified": "This needs a confirmed email address on your account. Add one under Email.",
+        "rate_limited": "Too many codes requested. Try again later.",
+        "code_invalid": "That code is not right or has expired. Check the latest email, or send a new code.",
+        "too_many_tries": "Too many wrong codes. Send a new code and try again.",
+        "journal_unavailable": "Something went wrong. Please try again.",
+        "device_unknown": "That device is already signed out.",
+        "demo_account": "This is the demo account, so it cannot be changed.",
+        "not_configured": "This is not available right now. Please try again later.",
+    ]
+}
