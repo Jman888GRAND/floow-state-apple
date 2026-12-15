@@ -1,0 +1,169 @@
+import FloowKit
+import Foundation
+
+// The website's wording (app/web/src/lib/format.ts and the membership lines), so a class or a membership reads the
+// same in the app.
+
+extension ClassType {
+    var label: String? {
+        switch self {
+        case .bodyIntelligence: return "Body Intelligence"
+        case .strength: return "Strength"
+        case .breathwork: return "Breathwork"
+        case .sound: return "Sound"
+        case .unknown: return nil
+        }
+    }
+}
+
+enum Format {
+    /// "30 min", as the website writes a class length.
+    static func minutes(_ seconds: Int?) -> String? {
+        guard let seconds, seconds > 0 else { return nil }
+        return "\(max(1, Int((Double(seconds) / 60).rounded()))) min"
+    }
+
+    static func kit(_ kit: String?) -> String {
+        kit ?? "No equipment"
+    }
+
+    /// The one-line class info: length, body area, equipment, always in that order.
+    static func meta(_ item: ClassSummary) -> String {
+        [minutes(item.durationS), item.bodyArea, kit(item.kit)]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+
+    private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    private static let fullMonths = ["January", "February", "March", "April", "May", "June", "July", "August",
+                                     "September", "October", "November", "December"]
+    private static let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+    private static func moment(_ ms: Int) -> Date {
+        Date(timeIntervalSince1970: Double(ms) / 1000)
+    }
+
+    /// "2 Dec 2026", in the member's own time zone.
+    static func date(_ ms: Int) -> String {
+        let c = Calendar.current.dateComponents([.day, .month, .year], from: moment(ms))
+        return "\(c.day ?? 1) \(months[(c.month ?? 1) - 1]) \(c.year ?? 1970)"
+    }
+
+    // Membership dates are Melbourne time, as the API writes them.
+    private static func melbourne(_ ms: Int) -> DateComponents {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Australia/Melbourne") ?? .current
+        return calendar.dateComponents([.day, .month, .weekday], from: moment(ms))
+    }
+
+    /// "1 March"
+    static func shortDate(_ ms: Int) -> String {
+        let c = melbourne(ms)
+        return "\(c.day ?? 1) \(fullMonths[(c.month ?? 1) - 1])"
+    }
+
+    /// "Monday 1 March"
+    static func longDate(_ ms: Int) -> String {
+        "\(weekdays[(melbourne(ms).weekday ?? 1) - 1]) \(shortDate(ms))"
+    }
+
+    /// The membership in the website's words, leaving out every line about money: the app is a reader app.
+    static func membership(_ sub: Subscription?, now: Int) -> [String] {
+        let historyKept = "Your class history is kept if you come back."
+        let ended = ["Your membership has ended.", historyKept]
+        let keepWatching = { (until: Int) in "You can keep watching until \(shortDate(until))." }
+        guard let sub else { return ["You are not a member yet."] }
+        switch sub.status {
+        case .comp:
+            return ["Complimentary membership."]
+        case .trialing:
+            return sub.trialEndsAt.map { ["Free until \(longDate($0))."] } ?? ["Your membership is active."]
+        case .active:
+            return ["Your membership is active."]
+        case .pastDue, .unpaid:
+            let grace = sub.graceUntil.flatMap { $0 > now ? keepWatching($0) : nil }
+            return ["Your payment didn't go through."] + (grace.map { [$0] } ?? [])
+                + ["Your access comes back as soon as the payment goes through."]
+        case .pauseScheduled:
+            guard let from = sub.pauseStartsAt, let to = sub.pauseResumesAt else { return ["Your membership is active."] }
+            return ["\(keepWatching(from)) Then your membership is paused until \(shortDate(to))."]
+        case .paused:
+            return ["Your membership is paused until \(shortDate(sub.pauseResumesAt ?? now))."]
+        case .cancelled:
+            return [keepWatching(sub.paidThrough ?? now), historyKept]
+        case .disputed:
+            guard let paid = sub.paidThrough, now < paid else { return ended }
+            return [keepWatching(paid)]
+        case .ended, .refunded, .unknown:
+            return ended
+        }
+    }
+}
+
+/// The class library's four filters, as the website has them. Options within a filter widen the list; filters
+/// narrow it.
+enum FilterGroup: String, CaseIterable, Identifiable {
+    case length, area, kit, type
+
+    var id: Self { self }
+
+    var name: String {
+        switch self {
+        case .length: return "Length"
+        case .area: return "Body area"
+        case .kit: return "Equipment"
+        case .type: return "Class type"
+        }
+    }
+
+    private static let lengths = ["Under 20 min", "20 to 30 min", "Over 30 min"]
+
+    func value(_ item: ClassSummary) -> String? {
+        switch self {
+        case .length:
+            guard let seconds = item.durationS else { return nil }
+            let m = Int((Double(seconds) / 60).rounded())
+            return Self.lengths[m < 20 ? 0 : m <= 30 ? 1 : 2]
+        case .area: return item.bodyArea
+        case .kit: return Format.kit(item.kit)
+        case .type: return item.type.label
+        }
+    }
+
+    func options(in classes: [ClassSummary]) -> [String] {
+        if self == .type {
+            return ClassType.allCases.filter { $0 != .unknown }.compactMap(\.label)
+        }
+        let present = Set(classes.compactMap(value).filter { !$0.isEmpty })
+        return self == .length ? Self.lengths.filter(present.contains) : present.sorted()
+    }
+}
+
+struct Filters {
+    struct Tag: Hashable {
+        let group: FilterGroup
+        let value: String
+    }
+
+    var picked: [FilterGroup: Set<String>] = [:]
+
+    func matches(_ item: ClassSummary) -> Bool {
+        picked.allSatisfy { group, values in values.isEmpty || values.contains(group.value(item) ?? "") }
+    }
+
+    /// The chosen options, in the order the filters list them.
+    func tags(in classes: [ClassSummary]) -> [Tag] {
+        FilterGroup.allCases.flatMap { group in
+            group.options(in: classes).filter { picked[group]?.contains($0) == true }.map { Tag(group: group, value: $0) }
+        }
+    }
+
+    mutating func toggle(_ group: FilterGroup, _ value: String) {
+        if picked[group, default: []].contains(value) {
+            picked[group, default: []].remove(value)
+        } else {
+            picked[group, default: []].insert(value)
+        }
+    }
+}
