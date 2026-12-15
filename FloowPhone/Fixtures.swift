@@ -37,6 +37,7 @@ final class FixtureAPI: URLProtocol {
         var nonceLifeMs = 600_000
         var held: [String: DispatchSemaphore] = [:]
         var granted: Set<String> = []
+        var revoked: Set<String> = []
     }
 
     private static let state = State()
@@ -57,12 +58,18 @@ final class FixtureAPI: URLProtocol {
             state.held.values.forEach { $0.signal() }
             state.held = [:]
             state.granted = []
+            state.revoked = []
         }
     }
 
     /// The class plays for an account without access, as a per-account class grant will allow.
     static func grant(_ classId: String) {
         state.lock.withLock { _ = state.granted.insert(classId) }
+    }
+
+    /// Calls to `path` are refused with 401 session_revoked.
+    static func revoke(_ path: String) {
+        state.lock.withLock { _ = state.revoked.insert(path) }
     }
 
     /// Calls to `path` get no answer until `release(path)`.
@@ -143,6 +150,7 @@ final class FixtureAPI: URLProtocol {
     private static func reply(_ request: Request, _ s: State) -> (Int, String) {
         let demo = s.scenario == .demo
         let path = request.path
+        if s.revoked.contains(path) { return (401, #"{"error":"session_revoked"}"#) }
         switch (request.method, path) {
         case ("POST", "/api/auth/code/request"):
             return (200, #"{"sent":true}"#)

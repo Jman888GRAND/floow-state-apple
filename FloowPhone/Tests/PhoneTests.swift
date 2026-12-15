@@ -80,6 +80,45 @@ struct PhoneTests {
         #expect(FixtureAPI.requests.first?.authorization == "Bearer tok")
     }
 
+    /// What a call through `api` throws, or nil.
+    private func failure(_ call: @escaping @MainActor () async throws -> Void) -> Task<(any Error)?, Never> {
+        Task { @MainActor in
+            do {
+                try await call()
+                return nil
+            } catch {
+                return error
+            }
+        }
+    }
+
+    @Test func aRevokedSessionSignsTheAppOut() async throws {
+        let session = Session.fixture(.member, token: "old")
+        FixtureAPI.revoke("/api/account/devices")
+        let error = try #require(await failure { _ = try await session.api.devices() }.value)
+        _ = session.line(for: error, Lines.account, otherwise: Lines.generic)
+        #expect(session.tokens.read() == nil)
+        #expect(!session.signedIn)
+    }
+
+    @Test func aLateRevokedSessionAfterANewSignInLeavesTheMemberSignedIn() async throws {
+        let session = Session.fixture(.member, token: "old")
+        FixtureAPI.revoke("/api/account/devices")
+        FixtureAPI.hold("/api/account/devices")
+        let old = failure { _ = try await session.api.devices() }
+        for _ in 0..<500 where !FixtureAPI.requests.contains(where: { $0.path == "/api/account/devices" }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // The member signs in again while the old call is still out
+        try session.tokens.write("new")
+        session.didSignIn()
+        FixtureAPI.release("/api/account/devices")
+        let error = try #require(await old.value)
+        _ = session.line(for: error, Lines.account, otherwise: Lines.generic)
+        #expect(session.tokens.read() == "new")
+        #expect(session.signedIn)
+    }
+
     @Test func appleNonceIsFetchedAgainOnlyOnceItHasExpired() async {
         let session = Session.fixture(.member)
         let model = SignInModel()
