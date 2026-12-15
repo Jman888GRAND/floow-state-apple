@@ -30,6 +30,7 @@ final class ScreenTests: XCTestCase {
 
     @MainActor
     private func check(_ app: XCUIApplication, _ name: String) throws {
+        dismissSystemBanner()
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name
         shot.lifetime = .keepAlways
@@ -40,6 +41,17 @@ final class ScreenTests: XCTestCase {
                 XCTFail("\(name): \"\(text)\" has \"\(word)\"")
             }
         }
+    }
+
+    /// The simulator's own notices, such as "Ready for Apple Intelligence", slide over the top of the app: swiped
+    /// away before a screenshot.
+    @MainActor
+    private func dismissSystemBanner() {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let banner = springboard.descendants(matching: .any).matching(identifier: "NotificationShortLookView").firstMatch
+        guard banner.exists else { return }
+        banner.swipeUp()
+        _ = banner.waitForNonExistence(timeout: 3)
     }
 
     /// The button sits at least 16pt above the on-screen keyboard, predictive bar included. XCUITest's keyboard element
@@ -351,6 +363,21 @@ final class ScreenTests: XCTestCase {
         app.tabBars.buttons["Classes"].tap()
         XCTAssertTrue(app.staticTexts["Classes could not load. Check your connection and pull down to try again."].waitForExistence(timeout: 5))
         try check(app, "20 No network")
+    }
+
+    /// The paid time could not load: Delete waits, with Try again.
+    @MainActor
+    func testDeleteWhenThePaidTimeCannotLoad() throws {
+        continueAfterFailure = false
+        let app = launch("member", offline: "/api/account/delete")
+        try signIn(app, "member@example.com", screenshots: false)
+        app.tabBars.buttons["Account"].tap()
+        XCTAssertTrue(app.buttons["Delete account"].waitForExistence(timeout: 5))
+        app.buttons["Delete account"].tap()
+        XCTAssertTrue(app.staticTexts["We could not check whether you have paid time left. Try again."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Try again"].exists)
+        XCTAssertFalse(app.buttons["Delete my account"].isEnabled)
+        try check(app, "10a Delete account, paid time not loaded")
     }
 
     @MainActor

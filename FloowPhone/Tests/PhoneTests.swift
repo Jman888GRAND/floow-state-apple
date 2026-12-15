@@ -175,6 +175,22 @@ struct PhoneTests {
         #expect(!model.appleRetry)
     }
 
+    @Test func appleSignInAfterARateLimitOffersRetryButDoesNotPoll() async {
+        let session = Session.fixture(.member)
+        FixtureAPI.appleRateLimited(true)
+        let model = SignInModel()
+        await model.prepareApple(session)
+        #expect(model.appleRetry)
+        #expect(model.appleNextFetch == nil)
+
+        // The member presses Try again once the limit has passed
+        FixtureAPI.appleRateLimited(false)
+        await model.prepareApple(session)
+        #expect(model.appleNonce == FixtureAPI.appleNonce)
+        #expect(model.appleError == nil)
+        #expect(!model.appleRetry)
+    }
+
     @Test func appleSignInNotConfiguredStopsAndOffersNoRetry() async {
         let session = Session.fixture(.member)
         FixtureAPI.appleNotConfigured()

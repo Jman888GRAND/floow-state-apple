@@ -45,6 +45,7 @@ final class FixtureAPI: URLProtocol {
         var noncesIssued = 0
         var appleConfigured = true
         var appleOutage = false
+        var appleRateLimited = false
         var email = "member@example.com"
     }
 
@@ -70,6 +71,7 @@ final class FixtureAPI: URLProtocol {
             state.noncesIssued = 0
             state.appleConfigured = true
             state.appleOutage = false
+            state.appleRateLimited = false
             state.email = "member@example.com"
         }
     }
@@ -106,6 +108,11 @@ final class FixtureAPI: URLProtocol {
     /// The nonce route answers 503 maintenance until called again with false.
     static func appleOutage(_ on: Bool) {
         state.lock.withLock { state.appleOutage = on }
+    }
+
+    /// The nonce route answers 429 rate_limited until called again with false.
+    static func appleRateLimited(_ on: Bool) {
+        state.lock.withLock { state.appleRateLimited = on }
     }
 
     /// The member account's email address.
@@ -193,6 +200,7 @@ final class FixtureAPI: URLProtocol {
         case ("POST", "/api/auth/apple/nonce"):
             if !s.appleConfigured { return (503, #"{"error":"not_configured"}"#) }
             if s.appleOutage { return (503, #"{"error":"maintenance"}"#) }
+            if s.appleRateLimited { return (429, #"{"error":"rate_limited"}"#) }
             // A new nonce each time: the first is `appleNonce`
             s.noncesIssued += 1
             let nonce = s.noncesIssued == 1 ? appleNonce : "\(appleNonce)-\(s.noncesIssued)"
