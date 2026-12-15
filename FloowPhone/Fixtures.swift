@@ -211,6 +211,8 @@ final class FixtureAPI: URLProtocol {
             return (200, #"{"play_id":"play.\#(id)","playback_id":"pb.\#(id)","playback_token":"pt.\#(id)","report_credential":"rc.\#(id)","expires_at":\#(expires)}"#)
         case ("POST", _) where path.hasPrefix("/api/plays/") && path.hasSuffix("/report"):
             return (200, #"{"accepted":true}"#)
+        case ("POST", "/api/events"):
+            return (202, "{}")
         default:
             return (404, #"{"error":"not_found"}"#)
         }
@@ -322,6 +324,8 @@ final class FixtureCast: CastLink {
     private(set) var loads: [CastLoad] = []
     private(set) var stops = 0
     private(set) var disconnects = 0
+    /// Where the class has got to on the TV. Tests move it without a status event, as a TV playing on sends none.
+    var position: Int?
     var loadError: (any Error)?
     /// Each load waits for `finishLoad()`
     var holdLoads = false
@@ -378,8 +382,10 @@ final class FixtureCast: CastLink {
         end()
     }
 
+    // As GoogleCast does, the last place on the TV goes out before the session ends
     private func end() {
         playing?.cancel()
+        if let position, position > 0 { onEvent?(.position(position)) }
         device = nil
         onEvent?(.disconnected)
     }

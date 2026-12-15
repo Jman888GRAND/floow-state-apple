@@ -222,7 +222,7 @@ final class ScreenTests: XCTestCase {
         morning.tap()
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5))
         app.buttons["Play"].tap()
-        XCTAssertTrue(app.staticTexts["You're not a member yet, so this class isn't available to you."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["You are not a member yet, so this class cannot play."].waitForExistence(timeout: 5))
         XCTAssertFalse(element(app, "player-room").exists)
         try check(app, "17 Non-member class")
 
