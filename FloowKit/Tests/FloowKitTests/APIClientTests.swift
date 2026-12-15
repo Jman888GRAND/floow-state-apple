@@ -332,6 +332,26 @@ enum ExpectedAuth {
         expectRequest("POST", "/api/account/delete", auth: .bearer, body: ["confirm": .bool(true)])
     }
 
+    @Test func sendMessageAboutAClass() async throws {
+        reply(#"{"id":"msg1"}"#, status: 201)
+        let created = try await client().sendMessage(MessageRequest(kind: .class, classId: "c1", body: "Hello"))
+        #expect(created.id == "msg1")
+        expectRequest("POST", "/api/messages", auth: .bearer, body: ["kind": "class", "class_id": "c1", "body": "Hello"])
+    }
+
+    @Test func sendGeneralMessage() async throws {
+        reply(#"{"id":"msg2"}"#, status: 201)
+        #expect(try await client().sendMessage(MessageRequest(kind: .general, body: "Hi")).id == "msg2")
+        expectRequest("POST", "/api/messages", auth: .bearer, body: ["kind": "general", "body": "Hi"])
+    }
+
+    @Test func sendMessageRefusedForTheDemoAccount() async throws {
+        reply(#"{"error":"demo_account"}"#, status: 403)
+        await #expect(throws: APIError(status: 403, code: "demo_account")) {
+            try await client().sendMessage(MessageRequest(kind: .general, body: "Hi"))
+        }
+    }
+
     @Test func sendEvent() async throws {
         reply("{}", status: 202)
         try await client().send(.endScreen(EndScreenProps(classId: "c1", choice: .next)))

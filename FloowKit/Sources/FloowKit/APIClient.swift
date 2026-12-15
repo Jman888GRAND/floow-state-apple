@@ -144,6 +144,10 @@ public final class APIClient: Sendable {
         return .cancelInstead(try JSONDecoder().decode(DeleteAccountResponse.self, from: data).cancelInstead)
     }
 
+    public func sendMessage(_ body: MessageRequest) async throws -> MessageCreated {
+        try await call("POST", "/api/messages", body: body)
+    }
+
     public func send(_ event: Event) async throws {
         let _: EmptyObject = try await call("POST", "/api/events", body: event)
     }
