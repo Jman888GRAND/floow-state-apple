@@ -21,6 +21,8 @@ enum CastEvent: Equatable {
     case finished
     /// The class stopped on the TV for another reason: stopped from another phone, replaced by another sender, or failed
     case stopped(failed: Bool)
+    /// Another class page took the TV over: this one lets it go without touching it
+    case released
 }
 
 /// The one seam between the player and the Google Cast SDK, so the tests and the stand-in API can fake the TV.
@@ -28,6 +30,10 @@ enum CastEvent: Equatable {
 protocol CastLink: AnyObject {
     /// The connected TV's name
     var device: String? { get }
+    /// The play ID of our class on the TV, once its load has completed and until it stops
+    var media: String? { get }
+    /// The class page the events go to
+    var owner: AnyObject? { get set }
     var onEvent: (@MainActor (CastEvent) -> Void)? { get set }
     /// Where our loaded class has got to on the TV, estimated from its last status
     var position: Int? { get }
@@ -36,8 +42,9 @@ protocol CastLink: AnyObject {
     func load(_ request: CastLoad) async throws
     /// Stops the class on the TV and ends the session
     func stop()
-    /// Ends the session and leaves the TV alone
-    func disconnect()
+    /// Stops following our load, leaving the session and the TV as they are. Ending the session instead would stop
+    /// the receiver whenever this phone is its only sender.
+    func detach()
 }
 
 struct CastFailed: Error {}
@@ -45,10 +52,13 @@ struct CastFailed: Error {}
 @MainActor
 final class GoogleCast: NSObject, CastLink {
     var onEvent: (@MainActor (CastEvent) -> Void)?
+    weak var owner: AnyObject?
     private let context: GCKCastContext
     private var loading: (request: GCKRequest, done: CheckedContinuation<Void, any Error>)?
     /// The play ID on the TV once our load has completed
     private var loadedID: String?
+    /// The receiver's media session for our load, so an end of an earlier one is not taken for ours
+    private var mediaSession: Int?
 
     /// Nil without a receiver app ID: Google's default receiver cannot play a play ID, so there is no Chromecast.
     static func make(appID: String) -> GoogleCast? {
@@ -65,6 +75,8 @@ final class GoogleCast: NSObject, CastLink {
     var device: String? {
         context.sessionManager.currentCastSession?.device.friendlyName
     }
+
+    var media: String? { loadedID }
 
     var position: Int? {
         guard loadedID != nil, let client = context.sessionManager.currentCastSession?.remoteMediaClient,
@@ -93,6 +105,7 @@ final class GoogleCast: NSObject, CastLink {
         data.autoplay = NSNumber(value: request.autoplay)
         client.add(self)
         loadedID = nil
+        mediaSession = nil
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
             let sent = client.loadMedia(with: data.build())
             sent.delegate = self
@@ -105,8 +118,11 @@ final class GoogleCast: NSObject, CastLink {
         context.sessionManager.endSessionAndStopCasting(true)
     }
 
-    func disconnect() {
-        context.sessionManager.endSessionAndStopCasting(false)
+    func detach() {
+        settle(nil, CastFailed())
+        loadedID = nil
+        mediaSession = nil
+        context.sessionManager.currentCastSession?.remoteMediaClient?.remove(self)
     }
 
     private func settle(_ request: GCKRequest?, _ error: (any Error)?) {
@@ -117,6 +133,7 @@ final class GoogleCast: NSObject, CastLink {
 
     private func ended() {
         loadedID = nil
+        mediaSession = nil
         settle(nil, CastFailed())
         onEvent?(.disconnected)
     }
@@ -153,6 +170,8 @@ extension GoogleCast: @preconcurrency GCKRemoteMediaClientListener {
     func remoteMediaClient(_ client: GCKRemoteMediaClient, didUpdate mediaStatus: GCKMediaStatus?) {
         guard let loadedID, let status = mediaStatus else { return }
         if status.playerState == .idle {
+            // Only the end of our own media session, once known: an earlier load ending late is not ours
+            guard mediaSession == nil || mediaSession == status.mediaSessionID else { return }
             switch status.idleReason {
             case .none:
                 return
@@ -162,11 +181,14 @@ extension GoogleCast: @preconcurrency GCKRemoteMediaClientListener {
                 onEvent?(.stopped(failed: status.idleReason == .error))
             }
             self.loadedID = nil
+            mediaSession = nil
         } else if status.mediaInformation?.contentID != loadedID {
             // Another sender loaded something else
             self.loadedID = nil
+            mediaSession = nil
             onEvent?(.stopped(failed: false))
         } else {
+            mediaSession = status.mediaSessionID
             onEvent?(.position(Int((client.approximateStreamPosition() * 1000).rounded())))
         }
     }

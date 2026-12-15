@@ -1,5 +1,7 @@
+import AVFoundation
 import FloowKit
 import Foundation
+@preconcurrency import MuxPlayerSwift
 import Observation
 
 enum Place: Hashable {
@@ -23,6 +25,12 @@ final class Session {
     var place = Place.today
     /// The account was just deleted: the app says so instead of showing sign-in.
     var deleted = false
+    /// What the deleted screen says: the email comes only to an address confirmed when the deletion started
+    private(set) var deletedLine = ""
+    /// The stream for a play grant: Mux's, signed by the grant's token
+    @ObservationIgnored var stream: @MainActor (PlayGrant) -> AVPlayerItem = { grant in
+        AVPlayerItem(playbackID: grant.playbackId, playbackOptions: PlaybackOptions(playbackToken: grant.playbackToken))
+    }
 
     init(tokens: any TokenStore, urlSession: URLSession = .shared, cast: (any CastLink)? = nil) {
         self.tokens = tokens
@@ -38,8 +46,8 @@ final class Session {
         let environment = ProcessInfo.processInfo.environment
         if let scenario = environment["FLOOW_FIXTURES"].flatMap(FixtureAPI.Scenario.init(rawValue:)) {
             let session = fixture(scenario, cast: FixtureCast(plays: true))
-            // Paths that fail as if the phone had no connection, comma separated
-            environment["FLOOW_OFFLINE"]?.split(separator: ",").forEach { FixtureAPI.offline(String($0)) }
+            // A path that fails as if the phone had no connection
+            if let path = environment["FLOOW_OFFLINE"] { FixtureAPI.offline(path) }
             return session
         }
         #endif
@@ -58,8 +66,9 @@ final class Session {
         signedIn = false
     }
 
-    func accountDeleted() {
+    func accountDeleted(emailed: Bool) {
         tokens.delete()
+        deletedLine = emailed ? "You are signed out. We will email you when it is done." : "You are signed out."
         deleted = true
         signedIn = false
     }
@@ -94,7 +103,7 @@ enum Lines {
 
     static let account = with([
         "step_up_required": "Confirm it is you, then try again.",
-        "email_unverified": "This needs a confirmed email address on your account. Add one under Email.",
+        "email_unverified": "This needs a confirmed email address on your account.",
         "device_unknown": "That device is already signed out.",
         "not_configured": "This is not available right now. Please try again later.",
     ])

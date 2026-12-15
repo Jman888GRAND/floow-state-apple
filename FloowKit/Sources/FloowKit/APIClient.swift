@@ -190,7 +190,7 @@ public final class APIClient: Sendable {
         guard (200..<300).contains(status) else {
             let code = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error
             // Only the revoked token goes: a sign-in may have stored a new one while this request was out.
-            if status == 401 && code == "session_revoked", let sentToken, tokens.read() == sentToken { tokens.delete() }
+            if status == 401 && code == "session_revoked", let sentToken { tokens.delete(ifStored: sentToken) }
             throw APIError(status: status, code: code)
         }
         return (status, data)

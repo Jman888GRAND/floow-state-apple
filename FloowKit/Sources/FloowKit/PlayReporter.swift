@@ -95,11 +95,12 @@ public final class PlayReporter {
         let body = PlayReport(seq: seq, positionMs: position(), playedMsDelta: played, final: final ? true : nil)
         played = 0
         reportedAt = body.positionMs
-        let batch = unsent + [body]
-        unsent = []
         let previous = last
         last = Task {
+            // Read once the report before has been answered, so one that failed goes with this one
             await previous?.value
+            let batch = unsent + [body]
+            unsent = []
             for report in batch { await post(report) }
         }
     }

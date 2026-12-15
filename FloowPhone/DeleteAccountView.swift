@@ -6,6 +6,24 @@ import SwiftUI
 final class DeleteAccountModel {
     var errorLine: String?
     var busy = false
+    /// The paid time left and what the API offers instead, or a warning when that could not load
+    private(set) var previewLines: [String] = []
+    /// Once the paid time has been shown, or could not load
+    private(set) var canDelete = false
+
+    /// The API's delete screen data: changes nothing and needs no step-up.
+    func preview(_ session: Session) async {
+        do {
+            if case .cancelInstead(let offer?) = try await session.api.deleteAccount(DeleteAccountRequest()) {
+                previewLines = ["Your membership is paid until \(Format.shortDate(offer.until)).", offer.line]
+            } else {
+                previewLines = []
+            }
+        } catch {
+            previewLines = ["We could not check whether you have paid time left. Deleting ends any paid time at once."]
+        }
+        canDelete = true
+    }
 
     func delete(_ session: Session, me: Me) async {
         errorLine = nil
@@ -15,7 +33,7 @@ final class DeleteAccountModel {
             let result = try await session.stepUp.guarded(session, me: me) {
                 try await session.api.deleteAccount(DeleteAccountRequest(confirm: true))
             }
-            if result == .deleting { session.accountDeleted() }
+            if result == .deleting { session.accountDeleted(emailed: me.email != nil && me.emailVerified) }
         } catch {
             errorLine = session.line(for: error, Lines.account, otherwise: Lines.generic)
         }
@@ -32,12 +50,16 @@ struct DeleteAccountView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 Text("Delete account").pageTitle()
+                // Plain text only: the alternative is the API's own line, with no button or link
+                ForEach(model.previewLines, id: \.self) { line in
+                    Text(line).bodyText()
+                }
                 Choice(title: "Delete") {
                     Text("Deleting ends your access at once and deletes your account and class history. It cannot be undone.")
                         .bodyText()
                     Button("Delete my account") { Task { await model.delete(session, me: me) } }
                         .buttonStyle(.secondary)
-                        .disabled(model.busy)
+                        .disabled(model.busy || !model.canDelete)
                 }
                 if let line = model.errorLine {
                     Text(line).smallText()
@@ -51,6 +73,7 @@ struct DeleteAccountView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .screen("Delete account")
+        .task { await model.preview(session) }
     }
 }
 
@@ -75,7 +98,7 @@ struct DeletedView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             Text("Your account is being deleted").pageTitle()
-            Text("You are signed out. We will email you when it is done.").bodyText()
+            Text(session.deletedLine).bodyText()
             Button("Sign in") { session.deleted = false }
                 .buttonStyle(.textLink)
         }

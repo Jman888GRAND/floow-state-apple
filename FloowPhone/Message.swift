@@ -17,7 +17,7 @@ final class MessageModel {
 
     static let classLines = Wording(own: Lines.with([
         "body_invalid": "Write a message of up to 5,000 characters.",
-        "email_unverified": "Confirm your email address first, on your account page.",
+        "email_unverified": "Messages need a confirmed email address on your account, so we can reply.",
         "rate_limited": "Too many messages sent. Try again later.",
         "demo_account": "This is the demo account, so it cannot send notes.",
     ]), otherwise: "Your message could not be sent. Please try again.")
@@ -49,7 +49,7 @@ final class MessageModel {
 }
 
 /// The text box, its label above it and its error line below. When the box gets focus it scrolls the view marked
-/// `.id(MessageField.send)`, the Send button, above the keyboard.
+/// `.messageSend()`, the Send button, above the keyboard.
 struct MessageField: View {
     static let send = "message-send"
 
@@ -81,5 +81,13 @@ struct MessageField: View {
                 Text(line).smallText()
             }
         }
+    }
+}
+
+extension View {
+    /// Marks the Send button for `MessageField`. The mark reaches 16pt below the button without moving anything, so
+    /// the scroll leaves the button 16pt above the keyboard.
+    func messageSend() -> some View {
+        padding(.bottom, 16).id(MessageField.send).padding(.bottom, -16)
     }
 }

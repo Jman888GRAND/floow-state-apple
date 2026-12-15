@@ -4,8 +4,6 @@
 <dict>
 	<key>FloowCastAppID</key>
 	<string>$(CAST_APP_ID)</string>
-	<key>FloowMuxEnvKey</key>
-	<string>$(MUX_ENV_KEY)</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_googlecast._tcp</string>

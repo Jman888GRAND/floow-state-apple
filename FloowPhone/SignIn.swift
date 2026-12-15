@@ -64,6 +64,10 @@ final class SignInModel {
     /// fetched beforehand, and again once the API has spent it or it has run out.
     private(set) var appleNonce: String?
     private var appleExpiresAt = 0
+    /// The nonce in the request Apple's sheet is answering: a refresh meanwhile does not change it
+    private var requestNonce: String?
+    /// The last nonce fetch failed: the screen offers to try again
+    private(set) var appleRetry = false
 
     /// A nonce this close to running out counts as spent, so Apple's sheet has time to finish with it.
     private static let nonceMarginMs = 60_000
@@ -83,19 +87,26 @@ final class SignInModel {
             let issued = try await session.api.appleNonce(AppleNonceRequest(clientId: AppleID.clientId))
             appleExpiresAt = issued.expiresAt
             appleNonce = issued.nonce
+            if appleRetry {
+                appleRetry = false
+                appleError = nil
+            }
         } catch {
+            appleRetry = true
             appleError = session.line(for: error, Lines.with(["not_configured": "Sign in with Apple is not available yet. Use your email."]),
                                       otherwise: "Sign in with Apple did not start. Try again, or use your email.")
         }
     }
 
     func configure(_ request: ASAuthorizationAppleIDRequest) {
+        requestNonce = appleNonce
         AppleID.configure(request, nonce: appleNonce ?? "")
     }
 
     func signInWithApple(_ session: Session, _ credential: AppleCredential) async {
-        guard let nonce = appleNonce else { return }
-        appleNonce = nil
+        guard let nonce = requestNonce else { return }
+        requestNonce = nil
+        if appleNonce == nonce { appleNonce = nil }
         appleError = nil
         busy = true
         defer { busy = false }
@@ -150,9 +161,11 @@ struct SignInView: View {
                         if let line = model.emailError {
                             Text(line).smallText()
                         }
-                        Button("Send code") { Task { await model.sendCode(session) } }
-                            .buttonStyle(.primary)
-                            .disabled(model.busy)
+                        Button { Task { await model.sendCode(session) } } label: {
+                            Text("Send code").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.primary)
+                        .disabled(model.busy)
                         // Apple's own button, black to sit with the ink buttons
                         SignInWithAppleButton(.signIn) { request in
                             model.configure(request)
@@ -169,19 +182,25 @@ struct SignInView: View {
                             }
                         }
                         .signInWithAppleButtonStyle(.black)
-                        .frame(height: 48)
+                        .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48)
+                        // Square like the ink buttons: black fills the corners Apple's button rounds
+                        .background(Color.black)
                         .disabled(model.busy || model.appleNonce == nil)
                         .task {
-                            // Keeps a usable nonce ready: a new one as each runs out
+                            // Keeps a usable nonce ready: a new one as each runs out, and again after a failed fetch
                             while true {
                                 await model.prepareApple(session)
-                                guard let left = model.appleNonceLeft,
-                                      (try? await Task.sleep(for: max(left, .seconds(5)))) != nil else { return }
+                                let wait = max(model.appleNonceLeft ?? .seconds(5), .seconds(5))
+                                guard (try? await Task.sleep(for: wait)) != nil else { return }
                             }
                         }
                         .onChange(of: scenePhase) { _, phase in
                             // A nonce can run out while the app is in the background
                             if phase == .active { Task { await model.prepareApple(session) } }
+                        }
+                        if model.appleRetry {
+                            Button("Try Sign in with Apple again") { Task { await model.prepareApple(session) } }
+                                .buttonStyle(.textLink)
                         }
                     }
                 case .code:

@@ -69,6 +69,12 @@ enum Format {
         return "\(c.day ?? 1) \(fullMonths[(c.month ?? 1) - 1])"
     }
 
+    /// The account's email address, and whether it is confirmed.
+    static func email(_ me: Me) -> String {
+        guard let email = me.email else { return "No email address on this account" }
+        return me.emailVerified ? email : "\(email), not confirmed"
+    }
+
     /// The membership in the website's words, leaving out every line about money: the app is a reader app.
     static func membership(_ sub: Subscription?, now: Int) -> [String] {
         let historyKept = "Your class history is kept if you come back."
@@ -89,7 +95,9 @@ enum Format {
         case .paused:
             return ["Your membership is paused until \(shortDate(sub.pauseResumesAt ?? now))."]
         case .cancelled:
-            return [keepWatching(sub.paidThrough ?? now), historyKept]
+            // The API's order: the grace period after a failed renewal, then the paid time, then a trial
+            guard let until = sub.graceUntil ?? sub.paidThrough ?? sub.trialEndsAt, until > now else { return [historyKept] }
+            return [keepWatching(until), historyKept]
         case .disputed:
             guard let paid = sub.paidThrough, now < paid else { return ended }
             return [keepWatching(paid)]

@@ -1,4 +1,5 @@
 #if DEBUG
+import AVFoundation
 import FloowKit
 import Foundation
 
@@ -13,7 +14,8 @@ final class FixtureAPI: URLProtocol {
         case demo
         /// A member whose membership has ended
         case lapsed
-        /// An account with no membership: every play refused unless the class is granted to it
+        /// An account with no membership: every play refused unless the class is granted to it (the player's grant
+        /// path; the class page does not offer Play to it yet)
         case visitor
     }
 
@@ -38,6 +40,7 @@ final class FixtureAPI: URLProtocol {
         var held: [String: DispatchSemaphore] = [:]
         var granted: Set<String> = []
         var revoked: Set<String> = []
+        var noncesIssued = 0
     }
 
     private static let state = State()
@@ -59,6 +62,7 @@ final class FixtureAPI: URLProtocol {
             state.held = [:]
             state.granted = []
             state.revoked = []
+            state.noncesIssued = 0
         }
     }
 
@@ -84,6 +88,11 @@ final class FixtureAPI: URLProtocol {
     /// Calls to `path` fail as if the phone had no connection.
     static func offline(_ path: String) {
         state.lock.withLock { _ = state.offline.insert(path) }
+    }
+
+    /// Calls to `path` are answered again.
+    static func online(_ path: String) {
+        state.lock.withLock { _ = state.offline.remove(path) }
     }
 
     /// The next device sign-out wants a fresh step-up first.
@@ -159,7 +168,10 @@ final class FixtureAPI: URLProtocol {
             if code == "000000" { return (400, #"{"error":"code_invalid"}"#) }
             return (200, #"{"token":"tok-\#(s.scenario.rawValue)","member":\#(me(s.scenario))}"#)
         case ("POST", "/api/auth/apple/nonce"):
-            return (200, #"{"nonce":"\#(appleNonce)","expires_at":\#(Int(Date().timeIntervalSince1970 * 1000) + s.nonceLifeMs)}"#)
+            // A new nonce each time: the first is `appleNonce`
+            s.noncesIssued += 1
+            let nonce = s.noncesIssued == 1 ? appleNonce : "\(appleNonce)-\(s.noncesIssued)"
+            return (200, #"{"nonce":"\#(nonce)","expires_at":\#(Int(Date().timeIntervalSince1970 * 1000) + s.nonceLifeMs)}"#)
         case ("POST", "/api/auth/apple/native"):
             return (200, #"{"token":"tok-apple","member":\#(me(s.scenario)),"created":false}"#)
         case ("POST", "/api/auth/sign-out"):
@@ -200,9 +212,8 @@ final class FixtureAPI: URLProtocol {
             s.signedOutDevices.insert(String(path.dropFirst("/api/account/devices/".count)))
             return (200, #"{"signed_out":true}"#)
         case ("POST", "/api/account/delete"):
-            if demo { return refused }
             let confirm = request.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["confirm"] as? Bool
-            if confirm == true { return (202, #"{"status":"deleting"}"#) }
+            if confirm == true { return demo ? refused : (202, #"{"status":"deleting"}"#) }
             return (200, s.scenario == .member
                 ? #"{"cancel_instead":{"until":\#(paidThrough),"line":"Cancel instead and keep watching until 14 January"}}"#
                 : #"{"cancel_instead":null}"#)
@@ -300,40 +311,30 @@ final class FixtureAPI: URLProtocol {
     ]
 }
 
-/// A token store that forgets on quit, for the stand-in API.
-final class MemoryTokenStore: TokenStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var token: String?
-
-    init(_ token: String? = nil) {
-        self.token = token
-    }
-
-    func read() -> String? { lock.withLock { token } }
-    func write(_ token: String) throws { lock.withLock { self.token = token } }
-    func delete() { lock.withLock { token = nil } }
-}
-
 extension Session {
     static func fixture(_ scenario: FixtureAPI.Scenario, token: String? = nil, cast: (any CastLink)? = nil) -> Session {
         FixtureAPI.reset(scenario)
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixtureAPI.self]
-        return Session(tokens: MemoryTokenStore(token), urlSession: URLSession(configuration: config), cast: cast)
+        let session = Session(tokens: MemoryTokenStore(token), urlSession: URLSession(configuration: config), cast: cast)
+        session.stream = FixtureStream.item
+        return session
     }
 }
 
 /// A stand-in Chromecast. It records what the player asks of it; the tests connect it and script its loads. With
 /// `plays`, it is the UI tests' TV: the picker chooses "Living room" at once, and a loaded class plays 30 times as
-/// fast to its end.
+/// fast to its end. As Google's SDK does with this phone as the only sender, ending the session stops the receiver.
 @MainActor
 final class FixtureCast: CastLink {
     private(set) var device: String?
+    private(set) var media: String?
+    weak var owner: AnyObject?
     var onEvent: (@MainActor (CastEvent) -> Void)?
     private(set) var chosen = 0
     private(set) var loads: [CastLoad] = []
     private(set) var stops = 0
-    private(set) var disconnects = 0
+    private(set) var detaches = 0
     /// Where the class has got to on the TV. Tests move it without a status event, as a TV playing on sends none.
     var position: Int?
     var loadError: (any Error)?
@@ -361,10 +362,18 @@ final class FixtureCast: CastLink {
         onEvent?(event)
     }
 
+    /// Another phone loads something else on the TV, and this one has not heard yet.
+    func otherSenderLoads(_ contentID: String) {
+        playing?.cancel()
+        media = contentID
+    }
+
     func load(_ request: CastLoad) async throws {
         loads.append(request)
+        media = nil
         if holdLoads { await withCheckedContinuation { pending = $0 } }
         if let loadError { throw loadError }
+        media = request.contentID
         guard plays else { return }
         let endMs = (FixtureAPI.classes.first { "play.\($0.id)" == request.contentID }?.seconds ?? 0) * 1000
         playing = Task { [weak self] in
@@ -382,22 +391,46 @@ final class FixtureCast: CastLink {
         pending = nil
     }
 
+    /// As in the Cast SDK, ending the session from the only phone connected stops the TV, so stopping is the one way
+    /// this fake ends a session from the phone: `stops` counts every one.
     func stop() {
         stops += 1
-        end()
+        sessionEnded()
     }
 
-    func disconnect() {
-        disconnects += 1
-        end()
+    func detach() {
+        detaches += 1
+        playing?.cancel()
+        media = nil
     }
 
-    // As GoogleCast does, the last place on the TV goes out before the session ends
-    private func end() {
+    /// The session ends: stopped from here, or the TV switched off. As GoogleCast does, the last place on the TV goes
+    /// out first.
+    func sessionEnded() {
         playing?.cancel()
         if let position, position > 0 { onEvent?(.position(position)) }
         device = nil
+        media = nil
         onEvent?(.disconnected)
+    }
+}
+
+/// A stream that never arrives, so the stand-in player waits as if on a slow network, and never fails.
+@MainActor
+enum FixtureStream {
+    private final class Stalled: NSObject, AVAssetResourceLoaderDelegate, Sendable {
+        func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
+                            shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest) -> Bool {
+            true
+        }
+    }
+
+    private static let stalled = Stalled()
+
+    static func item(_ grant: PlayGrant) -> AVPlayerItem {
+        let asset = AVURLAsset(url: URL(string: "floow-fixture://stream/\(grant.playbackId).m3u8")!)
+        asset.resourceLoader.setDelegate(stalled, queue: .main)
+        return AVPlayerItem(asset: asset)
     }
 }
 #endif

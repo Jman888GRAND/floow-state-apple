@@ -3,8 +3,6 @@ import AVKit
 import Combine
 import FloowKit
 import Foundation
-@preconcurrency import MuxCore
-@preconcurrency import MuxPlayerSwift
 import Observation
 
 /// One class's playback, here or on a TV, as the website's class page has it. Every start reads one
@@ -44,9 +42,11 @@ final class PlayerModel {
     @ObservationIgnored private var restartReporter = false
     @ObservationIgnored private var restored = false
     @ObservationIgnored private var airPlayCounted = false
+    /// A load on the TV is out: nothing plays or reports here meanwhile
+    @ObservationIgnored private var castLoading = false
+    /// The play ID this page put on the TV
+    @ObservationIgnored private var tvPlayId: String?
     @ObservationIgnored private var watchers: Set<AnyCancellable> = []
-
-    private static let muxKey = Bundle.main.object(forInfoDictionaryKey: "FloowMuxEnvKey") as? String ?? ""
 
     init(classId: String, session: Session,
          now: @escaping @MainActor () -> Int = { Int(Date().timeIntervalSince1970 * 1000) },
@@ -97,7 +97,7 @@ final class PlayerModel {
         busy = true
         defer { busy = false }
         do {
-            let granted = try await session.api.play(classId: classId)
+            let granted = try await usableGrant(nil)
             guard live(current) else { return }
             load(granted)
             watching = .local
@@ -109,16 +109,21 @@ final class PlayerModel {
         }
     }
 
+    /// The grant in hand, unless its playback token runs out within a minute; otherwise a new one.
+    private func usableGrant(_ casting: CastTarget?) async throws -> PlayGrant {
+        if let grant, grant.expiresAt > now() + 60_000 { return grant }
+        return try await session.api.play(classId: classId, PlayRequest(casting: casting))
+    }
+
+    /// A new stream for the grant. The same play reports on, numbered above what it sent before.
     private func load(_ granted: PlayGrant) {
+        let samePlay = grant?.playId == granted.playId
         grant = granted
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        let options = PlaybackOptions(playbackToken: granted.playbackToken)
-        if Self.muxKey.isEmpty {
-            video.player = AVPlayer(playerItem: AVPlayerItem(playbackID: granted.playbackId, playbackOptions: options))
-        } else {
-            video.prepare(playbackID: granted.playbackId, playbackOptions: options, monitoringOptions: monitoring(granted.playId))
-        }
-        guard let player = video.player, let item = player.currentItem else { return }
+        // Mux Data stays off until the signed playback token is shown not to leave the app with it
+        let player = AVPlayer(playerItem: session.stream(granted))
+        video.player = player
+        guard let item = player.currentItem else { return }
         watchers = []
         player.publisher(for: \.timeControlStatus).dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.playerStatus($0) }.store(in: &watchers)
@@ -127,7 +132,10 @@ final class PlayerModel {
         player.publisher(for: \.isExternalPlaybackActive).dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.externalPlayback($0) }.store(in: &watchers)
         item.publisher(for: \.status).receive(on: DispatchQueue.main)
-            .sink { [weak self] in if $0 == .readyToPlay { self?.ready() } }.store(in: &watchers)
+            .sink { [weak self] in
+                if $0 == .readyToPlay { self?.ready() }
+                if $0 == .failed { self?.streamFailed() }
+            }.store(in: &watchers)
         NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: item)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -135,20 +143,20 @@ final class PlayerModel {
                 Task { await self.ended() }
             }.store(in: &watchers)
         reporter?.stop()
-        reporter = makeReporter(granted, firstSeq: 0)
+        reporter = makeReporter(granted, firstSeq: samePlay ? now() : 0)
         restartReporter = false
     }
 
-    // Mux Data's custom_1 is the play ID: the API matches views to plays by it
-    private func monitoring(_ playId: String) -> MonitoringOptions {
-        let player = MUXSDKCustomerPlayerData()
-        player.environmentKey = Self.muxKey
-        let custom = MUXSDKCustomData()
-        custom.customData1 = playId
-        let data = MUXSDKCustomerData()
-        data.customerPlayerData = player
-        data.customData = custom
-        return MonitoringOptions(customerData: data, playerName: "floow state iPhone")
+    /// The stream here failed or its token ran out: the clock stops, the place is kept, and Play starts a new stream.
+    func streamFailed() {
+        guard watching == .local else { return }
+        pauseHere()
+        _ = attempt()
+        watching = .none
+        startAt = nil
+        video.player?.replaceCurrentItem(with: nil)
+        screen = .before
+        error = "This class stopped playing. Press Play to carry on."
     }
 
     private func makeReporter(_ granted: PlayGrant, firstSeq: Int) -> PlayReporter {
@@ -196,7 +204,7 @@ final class PlayerModel {
         case .playing:
             // The lock screen, Control Centre or headphones can play the player while the class is not meant to play
             // here: it pauses again
-            guard watching == .local, screen == .room, let grant else {
+            guard watching == .local, screen == .room, !castLoading, let grant else {
                 video.player?.pause()
                 return
             }
@@ -283,7 +291,13 @@ final class PlayerModel {
     func playOnTv() {
         guard let cast = session.cast, !busy else { return }
         error = nil
-        cast.onEvent = { [weak self] in self?.castEvent($0) }
+        // One class page follows the TV at a time: the one before lets it go
+        if cast.owner !== self {
+            let before = cast.onEvent
+            cast.owner = self
+            cast.onEvent = { [weak self] in self?.castEvent($0) }
+            before?(.released)
+        }
         if watching == .tv {
             screen = .room
             return
@@ -312,15 +326,19 @@ final class PlayerModel {
         case .position(let ms):
             if watching == .tv { resumeMs = ms }
         case .finished:
-            guard watching == .tv else { return }
+            guard watching == .tv, onTv else { return }
             endTv(finished: true)
             session.cast?.stop()
         case .stopped(let failed):
             guard watching == .tv else { return }
             keepTvPlace()
             endTv()
-            session.cast?.disconnect()
+            session.cast?.detach()
             if failed { error = "The TV stopped playing the class because of an error. Try again." }
+        case .released:
+            castLink += 1
+            choosing = nil
+            endTv()
         }
     }
 
@@ -330,15 +348,11 @@ final class PlayerModel {
         busy = true
         defer { busy = false }
         do {
-            let granted: PlayGrant
-            // The grant from here, unless its playback token runs out within a minute
-            if let grant, grant.expiresAt > now() + 60_000 {
-                granted = grant
-            } else {
-                granted = try await session.api.play(classId: classId, PlayRequest(casting: .chromecast))
-            }
+            let granted = try await usableGrant(.chromecast)
             guard live(attempt), link == castLink else { return }
             pauseHere()
+            castLoading = true
+            defer { castLoading = false }
             try await cast.load(CastLoad(
                 contentID: granted.playId, title: title, startMs: resumeMs, autoplay: true,
                 customData: ["play_id": granted.playId, "report_credential": granted.reportCredential,
@@ -348,14 +362,15 @@ final class PlayerModel {
             hold()
             video.player?.pause()
             watching = .tv
+            tvPlayId = granted.playId
             tvName = cast.device
             castStart(.chromecast)
             if live(attempt) { screen = .room }
         } catch {
             guard live(attempt), link == castLink else { return }
-            // Back to the class page with Resume; the TV is let go, not stopped
+            // Back to the class page with Resume. The TV is left as it is: the load may yet play there
             pauseHere()
-            cast.disconnect()
+            cast.detach()
             watching = .none
             screen = .before
             self.error = await line(for: error)
@@ -383,6 +398,7 @@ final class PlayerModel {
         guard watching == .tv else { return }
         watching = .none
         tvName = nil
+        tvPlayId = nil
         if finished {
             resumeMs = 0
             Task { await finish() }
@@ -391,20 +407,28 @@ final class PlayerModel {
         }
     }
 
+    /// The TV still has the class this page put there
+    private var onTv: Bool {
+        tvPlayId != nil && session.cast?.media == tvPlayId
+    }
+
     /// The TV sends no status while the class plays on, so its place is read before the session goes.
     private func keepTvPlace() {
-        if let at = session.cast?.position, at > 0 { resumeMs = at }
+        guard onTv, let at = session.cast?.position, at > 0 else { return }
+        resumeMs = at
     }
 
+    /// Stops the class on the TV, only if it is still this page's class there.
     func stopTv() {
         guard watching == .tv else { return }
+        let ours = onTv
         keepTvPlace()
         endTv()
-        session.cast?.stop()
+        if ours { session.cast?.stop() }
     }
 
-    /// The grant decides who plays what: an account without a membership may still be granted a class, so Play is
-    /// never hidden and a refusal is only explained afterwards.
+    /// The grant decides who plays what. The class page offers Play only to accounts with access, until the API lists
+    /// classes granted to an account; a refusal is explained.
     private func line(for error: any Error) async -> String {
         // Without the account, the general line
         if (error as? APIError)?.code == "no_access", let me = try? await session.api.me() {

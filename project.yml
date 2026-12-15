@@ -10,9 +10,6 @@ packages:
   MuxPlayerSwift:
     url: https://github.com/muxinc/mux-player-swift
     exactVersion: 1.9.0
-  MuxCore:
-    url: https://github.com/muxinc/stats-sdk-objc
-    exactVersion: 5.14.0
   GoogleCast:
     url: https://github.com/googlecast/google-cast-ios-sdk
     exactVersion: 4.8.6
@@ -34,8 +31,6 @@ targets:
     dependencies:
       - package: FloowKit
       - package: MuxPlayerSwift
-      - package: MuxCore
-        product: MuxCore
       - package: GoogleCast
         product: GoogleCastDynamic
     # Sign in with Apple's entitlement is kept in this file only
@@ -47,9 +42,8 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_FILE: FloowPhone/Info.plist
-        # Our Cast receiver's app ID; empty hides Chromecast. Mux Data's environment key; empty turns Mux Data off.
+        # Our Cast receiver's app ID; empty hides Chromecast
         CAST_APP_ID: ""
-        MUX_ENV_KEY: ""
     scheme:
       testTargets:
         - FloowPhoneTests

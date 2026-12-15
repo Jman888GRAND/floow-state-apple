@@ -14,6 +14,9 @@ struct ClassView: View {
     @State private var message = MessageModel()
     @State private var writing = false
     @State private var player: PlayerModel?
+    /// From the account: only members get Play, and the demo account cannot save
+    @State private var access = false
+    @State private var demo = false
 
     // A ZStack, not a Group: a Group would hand onDisappear to the page, which goes when the player opens
     var body: some View {
@@ -59,7 +62,7 @@ struct ClassView: View {
                     if let description = detail.description {
                         Text(description).voiceText()
                     }
-                    if let player {
+                    if let player, access {
                         Button { Task { await player.play() } } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "play.fill").accessibilityHidden(true)
@@ -71,7 +74,7 @@ struct ClassView: View {
                         .disabled(player.busy)
                     }
                     HStack(spacing: 8) {
-                        if let player, session.cast != nil {
+                        if let player, access, session.cast != nil {
                             Button { player.playOnTv() } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: "tv").accessibilityHidden(true)
@@ -90,10 +93,12 @@ struct ClassView: View {
                             .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.secondary)
-                        .disabled(saving)
+                        .disabled(saving || demo)
                         .accessibilityAddTraits(saved ? .isSelected : [])
                     }
-                    if let name = player?.tvName {
+                    if !access {
+                        Text("Classes play for members.").bodyText()
+                    } else if let name = player?.tvName {
                         Text("Playing on \(name)").bodyText()
                     } else if let resume = player?.resumeMs, resume >= 1000 {
                         Text("Resume from \(Format.clock(resume))").smallText()
@@ -116,7 +121,7 @@ struct ClassView: View {
                             }
                             .buttonStyle(.primary)
                             .disabled(message.busy)
-                            .id(MessageField.send)
+                            .messageSend()
                         }
                     }
                 }
@@ -160,7 +165,10 @@ struct ClassView: View {
             async let detail = session.api.classDetail(id: id)
             async let practice = session.api.practice()
             async let progress = session.api.progress(classId: id)
-            let (loaded, mine, place) = try await (detail, practice, progress)
+            async let account = session.api.me()
+            let (loaded, mine, place, me) = try await (detail, practice, progress, account)
+            access = me.access
+            demo = me.isDemo
             self.detail = loaded
             saved = mine.saved.contains(id)
             player?.title = loaded.title

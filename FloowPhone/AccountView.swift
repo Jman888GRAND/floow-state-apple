@@ -93,7 +93,7 @@ struct AccountView: View {
                     Block {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Email").smallText()
-                            Text(me.email ?? "No email yet").bodyText()
+                            Text(Format.email(me)).bodyText()
                         }
                         Button("Sign out") { Task { await model.signOut(session) } }
                             .buttonStyle(.textLink)
@@ -133,7 +133,7 @@ struct AccountView: View {
                                     .disabled(note.busy)
                                 Text("A person replies within one working day.").smallText()
                             }
-                            .id(MessageField.send)
+                            .messageSend()
                             Text("About a class? Use \"Message Florence about this class\" on the class page.").smallText()
                         }
                     }

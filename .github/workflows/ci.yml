@@ -72,7 +72,15 @@ jobs:
           ONLY: ${{ matrix.only }}
         run: |
           mkdir -p build
-          xcodebuild test             -project Floow.xcodeproj             -scheme FloowPhone             -destination "platform=iOS Simulator,name=$DEVICE,OS=$OS"             $ONLY             -resultBundlePath build/FloowPhone.xcresult             -disableAutomaticPackageResolution             CAST_APP_ID=F00DCAFE             CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/xcodebuild.log
+          xcodebuild test \
+            -project Floow.xcodeproj \
+            -scheme FloowPhone \
+            -destination "platform=iOS Simulator,name=$DEVICE,OS=$OS" \
+            $ONLY \
+            -resultBundlePath build/FloowPhone.xcresult \
+            -disableAutomaticPackageResolution \
+            CAST_APP_ID=F00DCAFE \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/xcodebuild.log
       - name: Export screenshots
         if: always()
         shell: bash
