@@ -39,16 +39,14 @@ struct PhoneTests {
     @Test func appleSignInGivesAppleTheAPINonceUnchanged() async {
         let session = Session.fixture(.member)
         let model = SignInModel()
-        var nonceGiven: String?
-        var scopes: [ASAuthorization.Scope]?
-        await model.signInWithApple(session) { request in
-            nonceGiven = request.nonce
-            scopes = request.requestedScopes
-            return AppleCredential(identityToken: "identity.token", authorizationCode: "auth-code")
-        }
+        await model.prepareApple(session)
+        let request = ASAuthorizationAppleIDProvider().createRequest()
+        model.configure(request)
+        #expect(request.nonce == FixtureAPI.appleNonce)
+        #expect(request.requestedScopes == [.email])
+
+        await model.signInWithApple(session, AppleCredential(identityToken: "identity.token", authorizationCode: "auth-code"))
         #expect(model.appleError == nil)
-        #expect(nonceGiven == FixtureAPI.appleNonce)
-        #expect(scopes == [.email])
         #expect(session.tokens.read() == "tok-apple")
         #expect(session.signedIn)
 
@@ -69,6 +67,60 @@ struct PhoneTests {
         #expect(session.tokens.read() == nil)
         #expect(!session.signedIn)
         #expect(FixtureAPI.requests.map(\.path) == ["/api/auth/sign-out"])
+    }
+
+    @Test func closingApplesSheetKeepsTheNonceAndSaysNothing() async {
+        let session = Session.fixture(.member)
+        let model = SignInModel()
+        await model.prepareApple(session)
+        model.appleFailed(ASAuthorizationError(.canceled))
+        #expect(model.appleError == nil)
+        let request = ASAuthorizationAppleIDProvider().createRequest()
+        model.configure(request)
+        #expect(request.nonce == FixtureAPI.appleNonce)
+    }
+
+    // MARK: Messages
+
+    @Test func messageAboutAClassNamesTheClass() async {
+        let session = Session.fixture(.member, token: "tok")
+        let model = MessageModel()
+        model.text = "  How deep should the hold go?  "
+        await model.send(session, classId: "c-bi-1", MessageModel.classLines)
+        #expect(model.errorLine == nil)
+        #expect(model.sent)
+        #expect(model.text.isEmpty)
+        let request = FixtureAPI.requests.last
+        #expect(request?.path == "/api/messages" && request?.authorization == "Bearer tok")
+        #expect(body(request) == ["kind": "class", "class_id": "c-bi-1", "body": "How deep should the hold go?"] as NSDictionary)
+    }
+
+    @Test func noteToUsIsAGeneralMessage() async {
+        let session = Session.fixture(.member, token: "tok")
+        let model = MessageModel()
+        model.text = "Hello"
+        await model.send(session, classId: nil, MessageModel.noteLines)
+        #expect(model.sent)
+        #expect(body(FixtureAPI.requests.last) == ["kind": "general", "body": "Hello"] as NSDictionary)
+    }
+
+    @Test func emptyMessageIsNotSent() async {
+        let session = Session.fixture(.member, token: "tok")
+        let model = MessageModel()
+        model.text = "   "
+        await model.send(session, classId: "c-bi-1", MessageModel.classLines)
+        #expect(model.errorLine == "Write a message of up to 5,000 characters.")
+        #expect(!model.sent)
+        #expect(FixtureAPI.requests.isEmpty)
+    }
+
+    @Test func demoAccountCannotSendNotes() async {
+        let session = Session.fixture(.demo, token: "tok")
+        let model = MessageModel()
+        model.text = "Hello"
+        await model.send(session, classId: nil, MessageModel.noteLines)
+        #expect(model.errorLine == "This is the demo account, so it cannot send notes.")
+        #expect(!model.sent)
     }
 
     // MARK: Classes

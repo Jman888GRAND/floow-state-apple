@@ -93,6 +93,16 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue(app.buttons["Save"].exists)
         try check(app, "07 Class")
 
+        app.buttons["Message Florence about this class"].tap()
+        let message = app.textViews["Your message"]
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        message.tap()
+        message.typeText("How deep should the hold go?")
+        try check(app, "07a Class message")
+        app.buttons["Send message"].tap()
+        XCTAssertTrue(app.staticTexts["Thanks for writing. A person will reply within one working day."].waitForExistence(timeout: 5))
+        try check(app, "07b Class message sent")
+
         app.tabBars.buttons["Your practice"].tap()
         XCTAssertTrue(element(app, "class.c-bi-2").waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["History"].exists)
@@ -105,6 +115,7 @@ final class ScreenTests: XCTestCase {
         app.buttons["Sign out Web browser"].tap()
         XCTAssertTrue(app.buttons["Sign out Web browser"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Sign out Living room"].exists)
+        XCTAssertTrue(app.textViews["Your note to us"].exists)
 
         app.buttons["Delete account"].tap()
         XCTAssertTrue(app.staticTexts["Cancel instead and keep watching until 14 January"].waitForExistence(timeout: 5))
