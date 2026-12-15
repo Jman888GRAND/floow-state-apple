@@ -166,11 +166,13 @@ public final class APIClient: Sendable {
         var request = URLRequest(url: components.url!)
         request.httpMethod = method
         request.httpShouldHandleCookies = false
+        var sentToken: String?
         switch auth {
         case .signIn:
             request.setValue(client.rawValue, forHTTPHeaderField: "X-Floow-Client")
         case .member:
-            if let token = tokens.read() { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+            sentToken = tokens.read()
+            if let sentToken { request.setValue("Bearer \(sentToken)", forHTTPHeaderField: "Authorization") }
         case .play(let credential):
             request.setValue("Play \(credential)", forHTTPHeaderField: "Authorization")
         }
@@ -183,7 +185,8 @@ public final class APIClient: Sendable {
         guard let status = (response as? HTTPURLResponse)?.statusCode else { throw URLError(.badServerResponse) }
         guard (200..<300).contains(status) else {
             let code = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error
-            if status == 401 && code == "session_revoked" { tokens.delete() }
+            // Only the revoked token goes: a sign-in may have stored a new one while this request was out.
+            if status == 401 && code == "session_revoked", let sentToken, tokens.read() == sentToken { tokens.delete() }
             throw APIError(status: status, code: code)
         }
         return (status, data)

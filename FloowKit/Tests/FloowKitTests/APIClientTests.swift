@@ -27,13 +27,19 @@ private final class StubState: @unchecked Sendable {
     private let lock = NSLock()
     private var reply: Result<(Int, String), URLError> = .success((200, "{}"))
     private var recorded: [Recorded] = []
+    private var whileInFlight: (@Sendable () -> Void)?
 
-    func set(_ reply: Result<(Int, String), URLError>) { lock.withLock { self.reply = reply; recorded = [] } }
+    func set(_ reply: Result<(Int, String), URLError>, whileInFlight: (@Sendable () -> Void)? = nil) {
+        lock.withLock { self.reply = reply; self.whileInFlight = whileInFlight; recorded = [] }
+    }
     func take(_ request: URLRequest, _ body: Data?) -> Result<(Int, String), URLError> {
-        lock.withLock {
-            recorded.append(Recorded(request: request, body: body))
-            return reply
-        }
+        lock.lock()
+        recorded.append(Recorded(request: request, body: body))
+        let reply = self.reply
+        let whileInFlight = self.whileInFlight
+        lock.unlock()
+        whileInFlight?()
+        return reply
     }
     var requests: [Recorded] { lock.withLock { recorded } }
 }
@@ -358,6 +364,24 @@ enum ExpectedAuth {
             try await client().me()
         }
         #expect(tokens.read() == nil)
+    }
+
+    @Test func sessionRevokedKeepsATokenStoredSinceTheRequestWasSent() async throws {
+        let tokens = tokens
+        StubProtocol.state.set(.success((401, #"{"error":"session_revoked"}"#)), whileInFlight: { try? tokens.write("new") })
+        await #expect(throws: APIError(status: 401, code: "session_revoked")) {
+            try await client().me()
+        }
+        #expect(tokens.read() == "new")
+    }
+
+    @Test func sessionRevokedOnAPlayReportKeepsTheToken() async throws {
+        try tokens.write("new")
+        reply(#"{"error":"session_revoked"}"#, status: 401)
+        await #expect(throws: APIError(status: 401, code: "session_revoked")) {
+            try await client().reportPlay(playId: "p1", credential: "rc", PlayReport(seq: 1, positionMs: 0, playedMsDelta: 0))
+        }
+        #expect(tokens.read() == "new")
     }
 
     @Test(arguments: [
