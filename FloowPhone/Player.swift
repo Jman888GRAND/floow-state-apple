@@ -43,6 +43,7 @@ final class PlayerModel {
     @ObservationIgnored private var reporter: PlayReporter?
     @ObservationIgnored private var restartReporter = false
     @ObservationIgnored private var restored = false
+    @ObservationIgnored private var airPlayCounted = false
     @ObservationIgnored private var watchers: Set<AnyCancellable> = []
 
     private static let muxKey = Bundle.main.object(forInfoDictionaryKey: "FloowMuxEnvKey") as? String ?? ""
@@ -55,6 +56,8 @@ final class PlayerModel {
         self.now = now
         self.schedule = schedule
         video = AVPlayerViewController()
+        // Picture in picture would play the class on after Close, with nothing reporting it
+        video.allowsPictureInPicturePlayback = false
     }
 
     /// The member's saved place, read once: a finished class starts again.
@@ -119,6 +122,10 @@ final class PlayerModel {
         watchers = []
         player.publisher(for: \.timeControlStatus).dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.playerStatus($0) }.store(in: &watchers)
+        airPlayCounted = false
+        externalPlayback(player.isExternalPlaybackActive)
+        player.publisher(for: \.isExternalPlaybackActive).dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.externalPlayback($0) }.store(in: &watchers)
         item.publisher(for: \.status).receive(on: DispatchQueue.main)
             .sink { [weak self] in if $0 == .readyToPlay { self?.ready() } }.store(in: &watchers)
         NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: item)
@@ -187,7 +194,12 @@ final class PlayerModel {
     func playerStatus(_ status: AVPlayer.TimeControlStatus) {
         switch status {
         case .playing:
-            guard watching == .local, let grant else { return }
+            // The lock screen, Control Centre or headphones can play the player while the class is not meant to play
+            // here: it pauses again
+            guard watching == .local, screen == .room, let grant else {
+                video.player?.pause()
+                return
+            }
             if reporter == nil && restartReporter {
                 // Numbered from the clock, above anything the TV's receiver sent for this play
                 reporter = makeReporter(grant, firstSeq: now())
@@ -201,6 +213,22 @@ final class PlayerModel {
         @unknown default:
             break
         }
+    }
+
+    /// AirPlay shows this player on a TV: cast_start once per connection, as the website counts it.
+    func externalPlayback(_ active: Bool) {
+        guard active else {
+            airPlayCounted = false
+            return
+        }
+        guard !airPlayCounted else { return }
+        airPlayCounted = true
+        castStart(.airplay)
+    }
+
+    private func castStart(_ target: CastTarget) {
+        let api = session.api, props = CastStartProps(classId: classId, target: target)
+        Task { try? await api.send(.castStart(props)) }
     }
 
     func ended() async {
@@ -288,6 +316,7 @@ final class PlayerModel {
             session.cast?.stop()
         case .stopped(let failed):
             guard watching == .tv else { return }
+            keepTvPlace()
             endTv()
             session.cast?.disconnect()
             if failed { error = "The TV stopped playing the class because of an error. Try again." }
@@ -308,11 +337,7 @@ final class PlayerModel {
                 granted = try await session.api.play(classId: classId, PlayRequest(casting: .chromecast))
             }
             guard live(attempt), link == castLink else { return }
-            if watching == .local {
-                resumeMs = localMs
-                hold()
-                video.player?.pause()
-            }
+            pauseHere()
             try await cast.load(CastLoad(
                 contentID: granted.playId, title: title, startMs: resumeMs, autoplay: true,
                 customData: ["play_id": granted.playId, "report_credential": granted.reportCredential,
@@ -323,15 +348,25 @@ final class PlayerModel {
             video.player?.pause()
             watching = .tv
             tvName = cast.device
+            castStart(.chromecast)
             if live(attempt) { screen = .room }
         } catch {
             guard live(attempt), link == castLink else { return }
             // Back to the class page with Resume; the TV is let go, not stopped
+            pauseHere()
             cast.disconnect()
             watching = .none
             screen = .before
             self.error = await line(for: error)
         }
+    }
+
+    /// The class stops playing here as it goes to the TV, keeping its place.
+    private func pauseHere() {
+        guard watching == .local else { return }
+        resumeMs = localMs
+        hold()
+        video.player?.pause()
     }
 
     /// The TV's receiver reports while it plays the class: this reporter first reports the time played here, then stops.
@@ -355,8 +390,14 @@ final class PlayerModel {
         }
     }
 
+    /// The TV sends no status while the class plays on, so its place is read before the session goes.
+    private func keepTvPlace() {
+        if let at = session.cast?.position, at > 0 { resumeMs = at }
+    }
+
     func stopTv() {
         guard watching == .tv else { return }
+        keepTvPlace()
         endTv()
         session.cast?.stop()
     }
@@ -364,9 +405,9 @@ final class PlayerModel {
     /// The grant decides who plays what: an account without a membership may still be granted a class, so Play is
     /// never hidden and a refusal is only explained afterwards.
     private func line(for error: any Error) async -> String {
-        if (error as? APIError)?.code == "no_access" {
-            let member = (try? await session.api.me())?.subscription != nil
-            return member ? "Your membership is not active." : "You're not a member yet, so this class isn't available to you."
+        // Without the account, the general line
+        if (error as? APIError)?.code == "no_access", let me = try? await session.api.me() {
+            return me.subscription != nil ? "Your membership is not active." : "You are not a member yet, so this class cannot play."
         }
         return session.line(for: error, [
             "deleting": "This account is being deleted, so classes cannot play.",

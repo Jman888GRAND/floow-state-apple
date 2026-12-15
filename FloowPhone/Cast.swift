@@ -13,7 +13,7 @@ struct CastLoad: Equatable {
 enum CastEvent: Equatable {
     /// A TV was chosen and its session started
     case connected
-    /// The session ended, failed to start or was suspended
+    /// The session ended or failed to start
     case disconnected
     /// Where the class has got to on the TV
     case position(Int)
@@ -29,6 +29,8 @@ protocol CastLink: AnyObject {
     /// The connected TV's name
     var device: String? { get }
     var onEvent: (@MainActor (CastEvent) -> Void)? { get set }
+    /// Where our loaded class has got to on the TV, estimated from its last status
+    var position: Int? { get }
     /// Opens Google's device picker. A chosen TV arrives as `.connected`.
     func choose()
     func load(_ request: CastLoad) async throws
@@ -62,6 +64,12 @@ final class GoogleCast: NSObject, CastLink {
 
     var device: String? {
         context.sessionManager.currentCastSession?.device.friendlyName
+    }
+
+    var position: Int? {
+        guard loadedID != nil, let client = context.sessionManager.currentCastSession?.remoteMediaClient,
+              client.mediaStatus != nil else { return nil }
+        return Int((client.approximateStreamPosition() * 1000).rounded())
     }
 
     // Discovery waits for this first tap, so the local network prompt comes when the member asks for a TV
@@ -119,15 +127,24 @@ extension GoogleCast: @preconcurrency GCKSessionManagerListener {
         onEvent?(.connected)
     }
 
+    // The TV's place, while the session can still give it
+    func sessionManager(_ sessionManager: GCKSessionManager, willEnd session: GCKSession) {
+        if let position, position > 0 { onEvent?(.position(position)) }
+    }
+
+    // Only an end or a failure to start ends the class on the TV. A suspended session (the app in the background, a
+    // network drop) carries on once it resumes, with the media listener on its client again.
+    func sessionManager(_ sessionManager: GCKSessionManager, didResume session: GCKSession) {
+        guard let client = context.sessionManager.currentCastSession?.remoteMediaClient else { return }
+        client.add(self)
+        _ = client.requestStatus()
+    }
+
     func sessionManager(_ sessionManager: GCKSessionManager, didEnd session: GCKSession, withError error: (any Error)?) {
         ended()
     }
 
     func sessionManager(_ sessionManager: GCKSessionManager, didFailToStart session: GCKSession, withError error: any Error) {
-        ended()
-    }
-
-    func sessionManager(_ sessionManager: GCKSessionManager, didSuspend session: GCKSession, with reason: GCKConnectionSuspendReason) {
         ended()
     }
 }

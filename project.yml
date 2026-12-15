@@ -10,6 +10,9 @@ packages:
   MuxPlayerSwift:
     url: https://github.com/muxinc/mux-player-swift
     exactVersion: 1.9.0
+  MuxCore:
+    url: https://github.com/muxinc/stats-sdk-objc
+    minorVersion: 5.14.0
   GoogleCast:
     url: https://github.com/googlecast/google-cast-ios-sdk
     exactVersion: 4.8.6
@@ -31,6 +34,8 @@ targets:
     dependencies:
       - package: FloowKit
       - package: MuxPlayerSwift
+      - package: MuxCore
+        product: MuxCore
       - package: GoogleCast
         product: GoogleCastDynamic
     entitlements:
