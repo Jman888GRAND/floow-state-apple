@@ -106,7 +106,7 @@ final class SignInModel {
             // again when ready; not_configured stays until Sign in with Apple is set up
             if let error = error as? APIError {
                 applePolls = error.status >= 500 && error.code != "not_configured"
-                appleRetry = applePolls
+                appleRetry = applePolls || error.status == 429
             } else {
                 applePolls = true
                 appleRetry = true
