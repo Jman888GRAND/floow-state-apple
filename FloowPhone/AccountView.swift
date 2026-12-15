@@ -8,7 +8,6 @@ final class AccountModel {
     var devices: [Device] = []
     var loadError: String?
     var devicesError: String?
-    var signOutError: String?
     var busy = false
 
     var planLines: [String] {
@@ -16,15 +15,18 @@ final class AccountModel {
     }
 
     func load(_ session: Session) async {
+        async let list = session.api.devices()
         do {
-            async let member = session.api.me()
-            async let list = session.api.devices()
-            let (loaded, signedIn) = try await (member, list)
-            me = loaded
-            devices = signedIn.devices
+            me = try await session.api.me()
             loadError = nil
         } catch {
-            loadError = session.line(for: error, otherwise: "Your account could not load. Check your connection and refresh the page.")
+            loadError = session.line(for: error, otherwise: "Your account could not load. Check your connection and pull down to try again.")
+        }
+        do {
+            devices = (try await list).devices
+            devicesError = nil
+        } catch {
+            devicesError = session.line(for: error, otherwise: "Your devices could not load. Check your connection and pull down to try again.")
         }
     }
 
@@ -47,17 +49,13 @@ final class AccountModel {
         }
     }
 
-    /// Ends this device's session; the stored token goes with it.
+    /// Signs this phone out even when the API cannot be reached: the stored token goes either way, and the API is
+    /// told if it answers.
     func signOut(_ session: Session) async {
-        signOutError = nil
         busy = true
         defer { busy = false }
-        do {
-            _ = try await session.api.signOut()
-            session.signedOut()
-        } catch {
-            signOutError = session.line(for: error, Lines.account, otherwise: Lines.generic)
-        }
+        _ = try? await session.api.signOut()
+        session.signedOut()
     }
 }
 
@@ -67,6 +65,15 @@ struct AccountView: View {
     @State private var note = MessageModel()
 
     var body: some View {
+        ScrollViewReader { proxy in
+            page(proxy)
+        }
+        .screen("Account")
+        .refreshable { await model.load(session) }
+        .task { await model.load(session) }
+    }
+
+    private func page(_ proxy: ScrollViewProxy) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
                 Text("Account").pageTitle()
@@ -91,9 +98,6 @@ struct AccountView: View {
                         Button("Sign out") { Task { await model.signOut(session) } }
                             .buttonStyle(.textLink)
                             .disabled(model.busy)
-                        if let line = model.signOutError {
-                            Text(line).smallText()
-                        }
                     }
 
                     Block {
@@ -122,13 +126,14 @@ struct AccountView: View {
                             Button("Back to account") { note.sent = false }
                                 .buttonStyle(.textLink)
                         } else {
-                            MessageField(label: "Your note to us", model: note)
+                            MessageField(label: "Your note to us", model: note, proxy: proxy)
                             HStack(spacing: 16) {
                                 Button("Send") { Task { await note.send(session, classId: nil, MessageModel.noteLines) } }
                                     .buttonStyle(.primary)
                                     .disabled(note.busy)
                                 Text("A person replies within one working day.").smallText()
                             }
+                            .id(MessageField.send)
                             Text("About a class? Use \"Message Florence about this class\" on the class page.").smallText()
                         }
                     }
@@ -144,8 +149,7 @@ struct AccountView: View {
             .padding(.bottom, 32)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .screen("Account")
-        .task { await model.load(session) }
+        .scrollDismissesKeyboard(.interactively)
     }
 }
 

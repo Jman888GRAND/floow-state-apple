@@ -4,21 +4,8 @@ import SwiftUI
 
 @MainActor @Observable
 final class DeleteAccountModel {
-    var cancelInstead: CancelInstead?
     var errorLine: String?
     var busy = false
-
-    /// Asks without confirming: the API answers with the cancel-instead offer while paid time is left.
-    func load(_ session: Session) async {
-        errorLine = nil
-        do {
-            if case .cancelInstead(let offer) = try await session.api.deleteAccount(DeleteAccountRequest()) {
-                cancelInstead = offer
-            }
-        } catch {
-            errorLine = session.line(for: error, Lines.account, otherwise: Lines.generic)
-        }
-    }
 
     func delete(_ session: Session, me: Me) async {
         errorLine = nil
@@ -45,12 +32,6 @@ struct DeleteAccountView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 Text("Delete account").pageTitle()
-                if let offer = model.cancelInstead {
-                    Choice(title: "Cancel instead") {
-                        Text("Nothing more is charged, and your class history is kept.").bodyText()
-                        Text(offer.line).bodyText()
-                    }
-                }
                 Choice(title: "Delete") {
                     Text("Deleting ends your access at once and deletes your account and class history. It cannot be undone.")
                         .bodyText()
@@ -70,7 +51,6 @@ struct DeleteAccountView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .screen("Delete account")
-        .task { await model.load(session) }
     }
 }
 

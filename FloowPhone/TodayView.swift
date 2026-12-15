@@ -50,6 +50,7 @@ struct TodayView: View {
         }
         .accessibilityIdentifier("today")
         .screen("Today")
+        .refreshable { await load() }
         .task { await load() }
     }
 
@@ -67,7 +68,7 @@ struct TodayView: View {
             }
             state = try await session.api.today().class.map(Shown.ready) ?? .noClass
         } catch {
-            state = .failed(session.line(for: error, otherwise: "Today could not load. Check your connection and refresh the page."))
+            state = .failed(session.line(for: error, otherwise: "Today could not load. Check your connection and pull down to try again."))
         }
     }
 }

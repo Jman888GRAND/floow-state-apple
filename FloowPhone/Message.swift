@@ -20,6 +20,7 @@ final class MessageModel {
         "email_unverified": "Confirm your email address first, on your account page.",
         "rate_limited": "Too many messages sent. Try again later.",
         "demo_account": "This is the demo account, so it cannot send notes.",
+        "class_unknown": "This class is no longer in the library.",
     ], otherwise: "Your message could not be sent. Please try again.")
 
     static let noteLines = Wording(own: Lines.account.merging([
@@ -48,10 +49,15 @@ final class MessageModel {
     }
 }
 
-/// The text box, its label above it and its error line below.
+/// The text box, its label above it and its error line below. When the box gets focus it scrolls the view marked
+/// `.id(MessageField.send)`, the Send button, above the keyboard.
 struct MessageField: View {
+    static let send = "message-send"
+
     let label: String
     @Bindable var model: MessageModel
+    let proxy: ScrollViewProxy
+    @FocusState private var focused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -66,6 +72,12 @@ struct MessageField: View {
                 .background(Palette.field)
                 .overlay(Rectangle().stroke(Palette.lineStrong, lineWidth: 1))
                 .accessibilityLabel(label)
+                .focused($focused)
+                .task(id: focused) {
+                    // Wait for the keyboard to finish rising, so the button lands above it
+                    guard focused, (try? await Task.sleep(for: .milliseconds(400))) != nil else { return }
+                    withAnimation { proxy.scrollTo(Self.send, anchor: .bottom) }
+                }
             if let line = model.errorLine {
                 Text(line).smallText()
             }

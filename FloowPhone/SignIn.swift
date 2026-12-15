@@ -64,12 +64,28 @@ final class SignInModel {
     }
 
     /// The nonce for the next Sign in with Apple. Apple's button sets up its request without waiting, so the nonce is
-    /// fetched beforehand, and again once the API has spent it.
+    /// fetched beforehand, and again once the API has spent it or it has run out.
     private(set) var appleNonce: String?
+    private var appleExpiresAt = 0
 
+    /// A nonce this close to running out counts as spent, so Apple's sheet has time to finish with it.
+    private static let nonceMarginMs = 60_000
+
+    private static var nowMs: Int { Int(Date().timeIntervalSince1970 * 1000) }
+
+    /// How long the current nonce stays usable; nil when there is none.
+    var appleNonceLeft: Duration? {
+        appleNonce.map { _ in .milliseconds(max(0, appleExpiresAt - Self.nonceMarginMs - Self.nowMs)) }
+    }
+
+    /// Fetches a nonce unless the current one is still usable.
     func prepareApple(_ session: Session) async {
+        if appleNonce != nil, appleExpiresAt - Self.nonceMarginMs > Self.nowMs { return }
+        appleNonce = nil
         do {
-            appleNonce = try await session.api.appleNonce(AppleNonceRequest(clientId: AppleID.clientId)).nonce
+            let issued = try await session.api.appleNonce(AppleNonceRequest(clientId: AppleID.clientId))
+            appleExpiresAt = issued.expiresAt
+            appleNonce = issued.nonce
         } catch {
             appleError = session.line(for: error, ["not_configured": "Sign in with Apple is not available yet. Use your email."],
                                       otherwise: "Sign in with Apple did not start. Try again, or use your email.")
@@ -108,6 +124,7 @@ final class SignInModel {
 
 struct SignInView: View {
     @Environment(Session.self) private var session
+    @Environment(\.scenePhase) private var scenePhase
     @State private var model = SignInModel()
 
     var body: some View {
@@ -157,7 +174,18 @@ struct SignInView: View {
                         .signInWithAppleButtonStyle(.black)
                         .frame(height: 48)
                         .disabled(model.busy || model.appleNonce == nil)
-                        .task { if model.appleNonce == nil { await model.prepareApple(session) } }
+                        .task {
+                            // Keeps a usable nonce ready: a new one as each runs out
+                            while true {
+                                await model.prepareApple(session)
+                                guard let left = model.appleNonceLeft,
+                                      (try? await Task.sleep(for: max(left, .seconds(5)))) != nil else { return }
+                            }
+                        }
+                        .onChange(of: scenePhase) { _, phase in
+                            // A nonce can run out while the app is in the background
+                            if phase == .active { Task { await model.prepareApple(session) } }
+                        }
                     }
                 case .code:
                     VStack(alignment: .leading, spacing: 16) {

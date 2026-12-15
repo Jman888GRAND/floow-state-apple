@@ -38,7 +38,6 @@ enum Format {
     private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     private static let fullMonths = ["January", "February", "March", "April", "May", "June", "July", "August",
                                      "September", "October", "November", "December"]
-    private static let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
     private static func moment(_ ms: Int) -> Date {
         Date(timeIntervalSince1970: Double(ms) / 1000)
@@ -54,18 +53,13 @@ enum Format {
     private static func melbourne(_ ms: Int) -> DateComponents {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Australia/Melbourne") ?? .current
-        return calendar.dateComponents([.day, .month, .weekday], from: moment(ms))
+        return calendar.dateComponents([.day, .month], from: moment(ms))
     }
 
     /// "1 March"
     static func shortDate(_ ms: Int) -> String {
         let c = melbourne(ms)
         return "\(c.day ?? 1) \(fullMonths[(c.month ?? 1) - 1])"
-    }
-
-    /// "Monday 1 March"
-    static func longDate(_ ms: Int) -> String {
-        "\(weekdays[(melbourne(ms).weekday ?? 1) - 1]) \(shortDate(ms))"
     }
 
     /// The membership in the website's words, leaving out every line about money: the app is a reader app.
@@ -77,14 +71,11 @@ enum Format {
         switch sub.status {
         case .comp:
             return ["Complimentary membership."]
-        case .trialing:
-            return sub.trialEndsAt.map { ["Free until \(longDate($0))."] } ?? ["Your membership is active."]
-        case .active:
+        case .trialing, .active:
             return ["Your membership is active."]
         case .pastDue, .unpaid:
             let grace = sub.graceUntil.flatMap { $0 > now ? keepWatching($0) : nil }
-            return ["Your payment didn't go through."] + (grace.map { [$0] } ?? [])
-                + ["Your access comes back as soon as the payment goes through."]
+            return ["There's a problem with your membership. Check your email."] + (grace.map { [$0] } ?? [])
         case .pauseScheduled:
             guard let from = sub.pauseStartsAt, let to = sub.pauseResumesAt else { return ["Your membership is active."] }
             return ["\(keepWatching(from)) Then your membership is paused until \(shortDate(to))."]

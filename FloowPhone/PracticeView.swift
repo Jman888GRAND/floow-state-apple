@@ -38,6 +38,7 @@ struct PracticeView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .screen("Your practice")
+        .refreshable { await load() }
         .task { await load() }
     }
 
@@ -56,7 +57,7 @@ struct PracticeView: View {
                 }
             failed = nil
         } catch {
-            failed = session.line(for: error, otherwise: "Your practice could not load. Check your connection and refresh the page.")
+            failed = session.line(for: error, otherwise: "Your practice could not load. Check your connection and pull down to try again.")
         }
         loaded = true
     }

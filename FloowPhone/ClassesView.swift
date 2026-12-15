@@ -85,6 +85,7 @@ struct ClassesView: View {
             .padding(.horizontal, 16)
         }
         .screen("Classes")
+        .refreshable { await load() }
         .sheet(item: $open) { group in
             FilterSheet(group: group, options: group.options(in: classes), filters: $filters)
         }
@@ -96,7 +97,7 @@ struct ClassesView: View {
             classes = try await session.api.classes().classes.sorted { $0.publishedAt > $1.publishedAt }
             failed = nil
         } catch {
-            failed = session.line(for: error, otherwise: "Classes could not load. Check your connection and refresh the page.")
+            failed = session.line(for: error, otherwise: "Classes could not load. Check your connection and pull down to try again.")
         }
         loaded = true
     }

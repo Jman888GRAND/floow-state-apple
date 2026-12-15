@@ -13,6 +13,15 @@ struct ClassView: View {
     @State private var writing = false
 
     var body: some View {
+        ScrollViewReader { proxy in
+            page(proxy)
+        }
+        .screen(detail?.title ?? "Class")
+        .refreshable { await load() }
+        .task { await load() }
+    }
+
+    private func page(_ proxy: ScrollViewProxy) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Thumb()
@@ -47,12 +56,13 @@ struct ClassView: View {
                             .buttonStyle(.textLink)
                             .accessibilityValue(expanded)
                         if writing {
-                            MessageField(label: "Your message", model: message)
+                            MessageField(label: "Your message", model: message, proxy: proxy)
                             Button("Send message") {
                                 Task { await message.send(session, classId: id, MessageModel.classLines) }
                             }
                             .buttonStyle(.primary)
                             .disabled(message.busy)
+                            .id(MessageField.send)
                         }
                     }
                 }
@@ -60,9 +70,8 @@ struct ClassView: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier("class-page")
-        .screen(detail?.title ?? "Class")
-        .task { await load() }
     }
 
     private var expanded: String {
@@ -99,9 +108,10 @@ struct ClassView: View {
             let (loaded, mine) = try await (detail, practice)
             self.detail = loaded
             saved = mine.saved.contains(id)
+            loadError = nil
         } catch {
             loadError = session.line(for: error, ["class_unknown": "This class is no longer in the library."],
-                                     otherwise: "This class could not load. Check your connection and refresh the page.")
+                                     otherwise: "This class could not load. Check your connection and pull down to try again.")
         }
     }
 
