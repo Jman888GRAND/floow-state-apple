@@ -79,6 +79,11 @@ final class SignInModel {
         appleNonce.map { _ in .milliseconds(max(0, appleExpiresAt - Self.nonceMarginMs - Self.nowMs)) }
     }
 
+    /// How long until the next nonce fetch.
+    var appleNextFetch: Duration? {
+        max(appleNonceLeft ?? .seconds(5), .seconds(5))
+    }
+
     /// Fetches a nonce unless the current one is still usable.
     func prepareApple(_ session: Session) async {
         if appleNonce != nil, appleExpiresAt - Self.nonceMarginMs > Self.nowMs { return }
@@ -190,8 +195,7 @@ struct SignInView: View {
                             // Keeps a usable nonce ready: a new one as each runs out, and again after a failed fetch
                             while true {
                                 await model.prepareApple(session)
-                                let wait = max(model.appleNonceLeft ?? .seconds(5), .seconds(5))
-                                guard (try? await Task.sleep(for: wait)) != nil else { return }
+                                guard let wait = model.appleNextFetch, (try? await Task.sleep(for: wait)) != nil else { return }
                             }
                         }
                         .onChange(of: scenePhase) { _, phase in

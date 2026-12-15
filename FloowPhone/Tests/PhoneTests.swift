@@ -151,6 +151,25 @@ struct PhoneTests {
         #expect(!model.appleRetry)
     }
 
+    @Test func appleSignInRetriesANetworkFailureEveryFiveSeconds() async {
+        let session = Session.fixture(.member)
+        FixtureAPI.offline("/api/auth/apple/nonce")
+        let model = SignInModel()
+        await model.prepareApple(session)
+        #expect(model.appleRetry)
+        #expect(model.appleNextFetch == .seconds(5))
+    }
+
+    @Test func appleSignInNotConfiguredStopsAndOffersNoRetry() async {
+        let session = Session.fixture(.member)
+        FixtureAPI.appleNotConfigured()
+        let model = SignInModel()
+        await model.prepareApple(session)
+        #expect(model.appleError == "Sign in with Apple is not available yet. Use your email.")
+        #expect(!model.appleRetry)
+        #expect(model.appleNextFetch == nil)
+    }
+
     @Test func appleSignInSendsTheNonceAppleWasGiven() async throws {
         let session = Session.fixture(.member)
         FixtureAPI.nonceLife(ms: 0)

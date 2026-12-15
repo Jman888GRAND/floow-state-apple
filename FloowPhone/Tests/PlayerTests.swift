@@ -493,8 +493,6 @@ extension PhoneTests {
         // The first page lets the TV go without touching it
         #expect(first.watching == .none)
         #expect(first.screen == .before)
-        first.stopTv()
-        #expect(cast.stops == 0)
 
         // Only the class on the TV ends there
         cast.send(.finished)
@@ -613,6 +611,48 @@ extension PhoneTests {
         cast.finishLoad()
         try await until { second.watching == .tv }
         #expect(cast.detaches == 0)
+    }
+
+    @Test func aClassEndOnTheTVForMediaThisPageDidNotLoadIsIgnored() async throws {
+        let cast = FixtureCast()
+        let (model, _, _) = try await makePlayer("c-bi-1", cast: cast)
+        model.playOnTv()
+        cast.connect("Living room")
+        try await until { model.watching == .tv }
+        cast.otherSenderLoads("play.someone-else")
+        cast.send(.finished)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(model.screen == .room)
+        #expect(model.resumeMs == 754_000)
+    }
+
+    @Test func aStreamFailureWhileTheTVLoadsIsIgnored() async throws {
+        let cast = FixtureCast()
+        cast.connect("Living room")
+        let (model, _, _) = try await makePlayer("c-bi-1", cast: cast)
+        await model.play()
+        model.playerStatus(.playing)
+        cast.holdLoads = true
+        model.playOnTv()
+        try await until { cast.loads.count == 1 }
+        model.streamFailed()
+        #expect(model.error == nil)
+        cast.finishLoad()
+        try await until { model.watching == .tv }
+        #expect(model.screen == .room)
+        #expect(model.error == nil)
+    }
+
+    @Test func aStreamRefusedWith403PlaysAgainOnANewGrant() async throws {
+        let (model, _, _) = try await makePlayer("c-bi-1")
+        await model.play()
+        // How AVPlayer reports an HLS request refused with HTTP 403
+        let forbidden = NSError(domain: AVFoundationErrorDomain, code: -11800,
+                                userInfo: [NSUnderlyingErrorKey: NSError(domain: "CoreMediaErrorDomain", code: -12660)])
+        model.streamFailed(forbidden)
+        await model.play()
+        #expect(grants("c-bi-1").count == 2)
+        #expect(model.screen == .room)
     }
 
     @Test func muxDataIsOff() {

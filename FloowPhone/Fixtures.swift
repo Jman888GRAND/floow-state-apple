@@ -41,6 +41,7 @@ final class FixtureAPI: URLProtocol {
         var granted: Set<String> = []
         var revoked: Set<String> = []
         var noncesIssued = 0
+        var appleConfigured = true
     }
 
     private static let state = State()
@@ -63,6 +64,7 @@ final class FixtureAPI: URLProtocol {
             state.granted = []
             state.revoked = []
             state.noncesIssued = 0
+            state.appleConfigured = true
         }
     }
 
@@ -93,6 +95,11 @@ final class FixtureAPI: URLProtocol {
     /// Calls to `path` are answered again.
     static func online(_ path: String) {
         state.lock.withLock { _ = state.offline.remove(path) }
+    }
+
+    /// Sign in with Apple answers 503 not_configured, as the API does before it has Apple's keys.
+    static func appleNotConfigured() {
+        state.lock.withLock { state.appleConfigured = false }
     }
 
     /// The next device sign-out wants a fresh step-up first.
@@ -168,6 +175,7 @@ final class FixtureAPI: URLProtocol {
             if code == "000000" { return (400, #"{"error":"code_invalid"}"#) }
             return (200, #"{"token":"tok-\#(s.scenario.rawValue)","member":\#(me(s.scenario))}"#)
         case ("POST", "/api/auth/apple/nonce"):
+            if !s.appleConfigured { return (503, #"{"error":"not_configured"}"#) }
             // A new nonce each time: the first is `appleNonce`
             s.noncesIssued += 1
             let nonce = s.noncesIssued == 1 ? appleNonce : "\(appleNonce)-\(s.noncesIssued)"

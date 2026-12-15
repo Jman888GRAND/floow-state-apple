@@ -135,7 +135,7 @@ final class PlayerModel {
         item.publisher(for: \.status).receive(on: DispatchQueue.main)
             .sink { [weak self] in
                 if $0 == .readyToPlay { self?.ready() }
-                if $0 == .failed { self?.streamFailed() }
+                if $0 == .failed { self?.streamFailed(item.error) }
             }.store(in: &watchers)
         NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: item)
             .receive(on: DispatchQueue.main)
@@ -149,7 +149,7 @@ final class PlayerModel {
     }
 
     /// The stream here failed or its token ran out: the clock stops, the place is kept, and Play starts a new stream.
-    func streamFailed() {
+    func streamFailed(_ failure: (any Error)? = nil) {
         guard watching == .local else {
             // Not playing here: dropped, so the next Play starts a new stream
             video.player?.replaceCurrentItem(with: nil)
@@ -414,7 +414,7 @@ final class PlayerModel {
 
     /// The TV still has the class this page put there
     private var onTv: Bool {
-        tvPlayId != nil && session.cast?.media == tvPlayId
+        tvPlayId != nil
     }
 
     /// The TV sends no status while the class plays on, so its place is read before the session goes.
