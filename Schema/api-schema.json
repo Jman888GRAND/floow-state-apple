@@ -1384,6 +1384,9 @@
                   },
                   "position_ms": {
                     "type": "integer"
+                  },
+                  "finished": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -1733,6 +1736,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "thumb_url": {
+          "type": "string"
         }
       },
       "required": [
@@ -1779,6 +1785,9 @@
         },
         "published_at": {
           "type": "integer"
+        },
+        "thumb_url": {
+          "type": "string"
         }
       },
       "required": [
