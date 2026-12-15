@@ -88,6 +88,38 @@ extension PhoneTests {
         #expect(model.video.player == nil)
     }
 
+    // MARK: Accounts without a membership
+
+    @Test func nonMemberGetsAPlainLineAndNothingPlays() async throws {
+        let session = Session.fixture(.visitor, token: "tok")
+        let model = PlayerModel(classId: "c-bi-1", session: session)
+        await model.play()
+        #expect(grants("c-bi-1").count == 1)
+        #expect(model.error == "You're not a member yet, so this class isn't available to you.")
+        #expect(model.screen == .before)
+        #expect(model.watching == .none)
+        #expect(model.video.player == nil)
+    }
+
+    @Test func nonMemberPlaysAClassGrantedToThem() async throws {
+        let session = Session.fixture(.visitor, token: "tok")
+        FixtureAPI.grant("c-bi-1")
+        let model = PlayerModel(classId: "c-bi-1", session: session)
+        await model.play()
+        #expect(model.error == nil)
+        #expect(model.screen == .room)
+        #expect(model.watching == .local)
+        #expect(model.video.player?.currentItem != nil)
+    }
+
+    @Test func nonMemberAccountSaysTheyAreNotAMember() async {
+        let session = Session.fixture(.visitor, token: "tok")
+        let model = AccountModel()
+        await model.load(session)
+        #expect(model.loadError == nil)
+        #expect(model.planLines == ["You are not a member yet."])
+    }
+
     // MARK: End screen
 
     @Test func endScreenThanksAndShowsTheNextClassWithoutPlayingIt() async throws {
@@ -218,6 +250,8 @@ extension PhoneTests {
         #expect(model.watching == .none)
         #expect(model.resumeMs == 800_000)
 
+        // The report sent as the TV took over has arrived
+        try await until { reports("c-bi-1").count == 1 }
         let before = reports("c-bi-1").count
         clock.tick()
         await model.play()

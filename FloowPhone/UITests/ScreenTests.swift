@@ -48,7 +48,7 @@ final class ScreenTests: XCTestCase {
     }
 
     @MainActor
-    private func signIn(_ app: XCUIApplication, _ address: String, screenshots: Bool) throws {
+    private func signIn(_ app: XCUIApplication, _ address: String, screenshots: Bool, today: String = "Morning flow") throws {
         let email = app.textFields["Email"]
         XCTAssertTrue(email.waitForExistence(timeout: 20))
         if screenshots { try check(app, "01 Sign in") }
@@ -65,7 +65,7 @@ final class ScreenTests: XCTestCase {
 
         // Today comes first after signing in
         XCTAssertTrue(element(app, "today").waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Morning flow"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[today].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -207,6 +207,28 @@ final class ScreenTests: XCTestCase {
 
         app.buttons["Done for today"].tap()
         XCTAssertTrue(element(app, "today").waitForExistence(timeout: 5))
+    }
+
+    // An account without a membership keeps Play; the play grant refuses, and the page says so plainly.
+    @MainActor
+    func testNonMemberClassPage() throws {
+        continueAfterFailure = false
+        let app = launch("visitor")
+        try signIn(app, "visitor@example.com", screenshots: false, today: "You are not a member yet.")
+
+        app.tabBars.buttons["Classes"].tap()
+        let morning = element(app, "class.c-bi-1")
+        XCTAssertTrue(morning.waitForExistence(timeout: 5))
+        morning.tap()
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5))
+        app.buttons["Play"].tap()
+        XCTAssertTrue(app.staticTexts["You're not a member yet, so this class isn't available to you."].waitForExistence(timeout: 5))
+        XCTAssertFalse(element(app, "player-room").exists)
+        try check(app, "17 Non-member class")
+
+        app.tabBars.buttons["Account"].tap()
+        XCTAssertTrue(app.staticTexts["You are not a member yet."].waitForExistence(timeout: 5))
+        try check(app, "18 Non-member account")
     }
 
     @MainActor
