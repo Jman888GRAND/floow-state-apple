@@ -155,6 +155,8 @@ final class FixtureAPI: URLProtocol {
         case ("POST", "/api/auth/code/request"):
             return (200, #"{"sent":true}"#)
         case ("POST", "/api/auth/code/verify"):
+            let code = request.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["code"] as? String
+            if code == "000000" { return (400, #"{"error":"code_invalid"}"#) }
             return (200, #"{"token":"tok-\#(s.scenario.rawValue)","member":\#(me(s.scenario))}"#)
         case ("POST", "/api/auth/apple/nonce"):
             return (200, #"{"nonce":"\#(appleNonce)","expires_at":\#(Int(Date().timeIntervalSince1970 * 1000) + s.nonceLifeMs)}"#)

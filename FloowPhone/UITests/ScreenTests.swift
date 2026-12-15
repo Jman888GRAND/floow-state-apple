@@ -6,9 +6,11 @@ final class ScreenTests: XCTestCase {
     private static let banned = ["buy", "price", "$", "subscribe", "join", "sign up", "trial", "free", "charged", "http", "www."]
 
     @MainActor
-    private func launch(_ scenario: String) -> XCUIApplication {
+    private func launch(_ scenario: String, offline: String? = nil, arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["FLOOW_FIXTURES"] = scenario
+        if let offline { app.launchEnvironment["FLOOW_OFFLINE"] = offline }
+        app.launchArguments += arguments
         app.launch()
         return app
     }
@@ -38,20 +40,34 @@ final class ScreenTests: XCTestCase {
         }
     }
 
-    /// The button sits fully above the on-screen keyboard.
+    /// The button sits at least 16pt above the on-screen keyboard.
     @MainActor
     private func assertAboveKeyboard(_ app: XCUIApplication, _ button: XCUIElement, _ name: String) {
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "no keyboard")
         XCTAssertTrue(button.exists, name)
-        XCTAssertLessThanOrEqual(button.frame.maxY, keyboard.frame.minY, "\(name) is under the keyboard")
+        // The scroll to the button follows the keyboard up
+        let clear = NSPredicate { _, _ in keyboard.frame.minY - button.frame.maxY >= 16 }
+        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 3)
+        XCTAssertGreaterThanOrEqual(keyboard.frame.minY - button.frame.maxY, 16, "\(name) is less than 16pt above the keyboard")
+    }
+
+    /// The button spans the screen inside its 16pt margins.
+    @MainActor
+    private func assertFullWidth(_ app: XCUIApplication, _ button: XCUIElement, _ name: String) {
+        XCTAssertTrue(button.exists, name)
+        XCTAssertEqual(button.frame.width, app.windows.firstMatch.frame.width - 32, accuracy: 1, "\(name) is not full width")
     }
 
     @MainActor
     private func signIn(_ app: XCUIApplication, _ address: String, screenshots: Bool, today: String = "Morning flow") throws {
         let email = app.textFields["Email"]
         XCTAssertTrue(email.waitForExistence(timeout: 20))
-        if screenshots { try check(app, "01 Sign in") }
+        if screenshots {
+            assertFullWidth(app, app.buttons["Send code"], "Send code")
+            assertFullWidth(app, app.buttons["Sign in with Apple"], "Sign in with Apple")
+            try check(app, "01 Sign in")
+        }
         email.tap()
         email.typeText(address)
         app.buttons["Send code"].tap()
@@ -209,7 +225,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue(element(app, "today").waitForExistence(timeout: 5))
     }
 
-    // An account without a membership keeps Play; the play grant refuses, and the page says so plainly.
+    // An account without a membership sees no way to play, only a plain line.
     @MainActor
     func testNonMemberClassPage() throws {
         continueAfterFailure = false
@@ -220,9 +236,11 @@ final class ScreenTests: XCTestCase {
         let morning = element(app, "class.c-bi-1")
         XCTAssertTrue(morning.waitForExistence(timeout: 5))
         morning.tap()
-        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5))
-        app.buttons["Play"].tap()
-        XCTAssertTrue(app.staticTexts["You are not a member yet, so this class cannot play."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Classes play for members."].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Play"].exists)
+        XCTAssertFalse(app.buttons["Play on TV"].exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Resume from'")).firstMatch.exists)
+        XCTAssertFalse(app.links.firstMatch.exists)
         XCTAssertFalse(element(app, "player-room").exists)
         try check(app, "17 Non-member class")
 
@@ -238,9 +256,11 @@ final class ScreenTests: XCTestCase {
         try signIn(app, "demo@example.com", screenshots: false)
 
         app.buttons["Play Morning flow"].tap()
-        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 5))
-        app.buttons["Save"].tap()
-        XCTAssertTrue(app.staticTexts["This is the demo account, so it cannot save classes."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5))
+        // Save is shown, and cannot be pressed
+        let save = app.buttons["Save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertFalse(save.isEnabled)
         try check(app, "11 Demo class")
 
         app.tabBars.buttons["Account"].tap()
@@ -252,4 +272,84 @@ final class ScreenTests: XCTestCase {
         try check(app, "12 Demo delete account")
         XCTAssertEqual(app.state, .runningForeground)
     }
+
+    @MainActor
+    func testFilterScreens() throws {
+        continueAfterFailure = false
+        let app = launch("member")
+        try signIn(app, "member@example.com", screenshots: false)
+        app.tabBars.buttons["Classes"].tap()
+        XCTAssertTrue(element(app, "class.c-bi-1").waitForExistence(timeout: 5))
+
+        for (name, option, shot) in [("Length", "20 to 30 min", "04a Length filter"),
+                                     ("Body area", "Spine", "04b Body area filter"),
+                                     ("Equipment", "Mat", "04c Equipment filter")] {
+            app.buttons[name].tap()
+            XCTAssertTrue(app.buttons["Show classes"].waitForExistence(timeout: 5), name)
+            XCTAssertTrue(app.buttons[option].exists, option)
+            try check(app, shot)
+            app.buttons["Show classes"].tap()
+            XCTAssertTrue(app.buttons["Show classes"].waitForNonExistence(timeout: 5), name)
+        }
+
+        // Strength classes for the spine: there are none
+        app.buttons["Class type"].tap()
+        XCTAssertTrue(app.buttons["Strength"].waitForExistence(timeout: 5))
+        app.buttons["Strength"].tap()
+        app.buttons["Show classes"].tap()
+        XCTAssertTrue(app.buttons["Show classes"].waitForNonExistence(timeout: 5))
+        app.buttons["Body area"].tap()
+        XCTAssertTrue(app.buttons["Spine"].waitForExistence(timeout: 5))
+        app.buttons["Spine"].tap()
+        app.buttons["Show classes"].tap()
+        XCTAssertTrue(app.staticTexts["No classes match these filters"].waitForExistence(timeout: 5))
+        try check(app, "06a Classes no match")
+    }
+
+    @MainActor
+    func testErrorScreens() throws {
+        continueAfterFailure = false
+        let app = launch("member", offline: "/api/classes")
+        let email = app.textFields["Email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 20))
+        email.tap()
+        email.typeText("member@example.com")
+        app.buttons["Send code"].tap()
+        let code = app.textFields["Code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 5))
+        code.tap()
+        code.typeText(FixtureCode.wrong)
+        app.buttons["Sign in"].tap()
+        XCTAssertTrue(app.staticTexts["That code is not right or has expired. Check the latest email, or send a new code."].waitForExistence(timeout: 5))
+        try check(app, "19 Wrong code")
+
+        code.tap()
+        code.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6) + "123456")
+        app.buttons["Sign in"].tap()
+        XCTAssertTrue(element(app, "today").waitForExistence(timeout: 5))
+        app.tabBars.buttons["Classes"].tap()
+        XCTAssertTrue(app.staticTexts["Classes could not load. Check your connection and pull down to try again."].waitForExistence(timeout: 5))
+        try check(app, "20 No network")
+    }
+
+    @MainActor
+    func testLargeTextScreens() throws {
+        continueAfterFailure = false
+        let app = launch("member", arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
+        try signIn(app, "member@example.com", screenshots: false)
+        app.buttons["Play Morning flow"].tap()
+        XCTAssertTrue(element(app, "class-page").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5))
+        try check(app, "21 Class at accessibility XL")
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.tabBars.buttons["Account"].tap()
+        XCTAssertTrue(app.staticTexts["Your membership is active."].waitForExistence(timeout: 5))
+        try check(app, "22 Account at accessibility XL")
+    }
+}
+
+/// The stand-in API's codes: any other six digits sign in.
+private enum FixtureCode {
+    static let wrong = "000000"
 }

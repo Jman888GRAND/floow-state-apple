@@ -35,8 +35,12 @@ final class Session {
 
     static func live() -> Session {
         #if DEBUG
-        if let scenario = ProcessInfo.processInfo.environment["FLOOW_FIXTURES"].flatMap(FixtureAPI.Scenario.init(rawValue:)) {
-            return fixture(scenario, cast: FixtureCast(plays: true))
+        let environment = ProcessInfo.processInfo.environment
+        if let scenario = environment["FLOOW_FIXTURES"].flatMap(FixtureAPI.Scenario.init(rawValue:)) {
+            let session = fixture(scenario, cast: FixtureCast(plays: true))
+            // Paths that fail as if the phone had no connection, comma separated
+            environment["FLOOW_OFFLINE"]?.split(separator: ",").forEach { FixtureAPI.offline(String($0)) }
+            return session
         }
         #endif
         let appID = Bundle.main.object(forInfoDictionaryKey: "FloowCastAppID") as? String ?? ""
