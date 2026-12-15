@@ -354,6 +354,7 @@ final class PlayerModel {
         } catch {
             guard live(attempt), link == castLink else { return }
             // Back to the class page with Resume; the TV is let go, not stopped
+            pauseHere()
             cast.disconnect()
             watching = .none
             screen = .before
