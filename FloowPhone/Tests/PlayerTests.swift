@@ -364,9 +364,8 @@ extension PhoneTests {
         let cast = FixtureCast()
         let (model, clock, _) = try await makePlayer("c-bi-1", cast: cast)
         await model.play()
-        model.video.player?.play()
+        // Playing here, as the player reports it (the stand-in stream cannot load, so the real player is not played)
         model.playerStatus(.playing)
-        try await Task.sleep(for: .milliseconds(300))
         // The grant from Play here runs out within the minute, so Play on TV asks again, and that fails
         clock.ms += 3_600_000
         FixtureAPI.offline("/api/play/c-bi-1")
