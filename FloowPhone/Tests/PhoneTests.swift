@@ -135,6 +135,39 @@ struct PhoneTests {
         #expect(FixtureAPI.requests.allSatisfy { $0.path == "/api/auth/apple/nonce" })
     }
 
+    @Test func appleSignInRecoversFromAFailedNonceFetch() async {
+        let session = Session.fixture(.member)
+        FixtureAPI.offline("/api/auth/apple/nonce")
+        let model = SignInModel()
+        await model.prepareApple(session)
+        #expect(model.appleNonce == nil)
+        #expect(model.appleError == "Sign in with Apple did not start. Try again, or use your email.")
+        #expect(model.appleRetry)
+
+        FixtureAPI.online("/api/auth/apple/nonce")
+        await model.prepareApple(session)
+        #expect(model.appleNonce == FixtureAPI.appleNonce)
+        #expect(model.appleError == nil)
+        #expect(!model.appleRetry)
+    }
+
+    @Test func appleSignInSendsTheNonceAppleWasGiven() async throws {
+        let session = Session.fixture(.member)
+        FixtureAPI.nonceLife(ms: 0)
+        let model = SignInModel()
+        await model.prepareApple(session)
+        let request = ASAuthorizationAppleIDProvider().createRequest()
+        model.configure(request)
+        // A refresh while Apple's sheet is open brings another nonce
+        await model.prepareApple(session)
+        #expect(model.appleNonce != nil)
+        #expect(model.appleNonce != request.nonce)
+
+        await model.signInWithApple(session, AppleCredential(identityToken: "identity.token", authorizationCode: "auth-code"))
+        let sent = try #require(FixtureAPI.requests.last { $0.path == "/api/auth/apple/native" })
+        #expect(body(sent)?["nonce"] as? String == request.nonce)
+    }
+
     @Test func closingApplesSheetKeepsTheNonceAndSaysNothing() async {
         let session = Session.fixture(.member)
         let model = SignInModel()
@@ -242,6 +275,38 @@ struct PhoneTests {
                 == ["There's a problem with your membership. Check your email.", "You can keep watching until 14 January."])
     }
 
+    @Test func aCancelledMembershipShowsWhenAccessEnds() throws {
+        func cancelled(paidThrough: Int? = nil, trialEndsAt: Int? = nil, graceUntil: Int? = nil) throws -> Subscription {
+            func value(_ ms: Int?) -> String { ms.map { String($0) } ?? "null" }
+            let json = #"{"status":"cancelled","plan":"monthly","currency":"AUD","amount":3800,"paid_through":\#(value(paidThrough)),"trial_ends_at":\#(value(trialEndsAt)),"grace_until":\#(value(graceUntil)),"pause_starts_at":null,"pause_resumes_at":null,"pending_plan":null,"pending_plan_from":null,"lines":[]}"#
+            return try JSONDecoder().decode(Subscription.self, from: Data(json.utf8))
+        }
+        let december = 1_797_000_000_000
+        let january = 1_799_928_000_000
+        let kept = "Your class history is kept if you come back."
+        // A trial cancelled before any payment: access lasts to the end of the trial
+        #expect(Format.membership(try cancelled(trialEndsAt: january), now: december)
+                == ["You can keep watching until 14 January.", kept])
+        // A renewal that failed, then a cancel: access lasts to the end of the grace period
+        #expect(Format.membership(try cancelled(paidThrough: december, graceUntil: january), now: december)
+                == ["You can keep watching until 14 January.", kept])
+        #expect(Format.membership(try cancelled(paidThrough: december), now: january) == [kept])
+    }
+
+    @Test func theAccountSaysWhatItsEmailAddressIs() throws {
+        func me(_ email: String?, verified: Bool) throws -> Me {
+            let address = email.map { "\"\($0)\"" } ?? "null"
+            let json = #"{"id":"m-1","email":\#(address),"email_verified":\#(verified),"apple_linked":true,"status":"active","is_demo":false,"access":true,"subscription":null}"#
+            return try JSONDecoder().decode(Me.self, from: Data(json.utf8))
+        }
+        #expect(Format.email(try me("member@example.com", verified: true)) == "member@example.com")
+        #expect(Format.email(try me("member@example.com", verified: false)) == "member@example.com, not confirmed")
+        #expect(Format.email(try me(nil, verified: false)) == "No email address on this account")
+        // Nothing in the app adds or confirms an address, so no line sends the member to do so
+        #expect(Lines.account["email_unverified"] == "This needs a confirmed email address on your account.")
+        #expect(MessageModel.classLines.own["email_unverified"] == "Messages need a confirmed email address on your account, so we can reply.")
+    }
+
     @Test func accountShowsWhenTheDevicesListFails() async {
         let session = Session.fixture(.member, token: "tok")
         FixtureAPI.offline("/api/account/devices")
@@ -301,6 +366,50 @@ struct PhoneTests {
         #expect(!session.signedIn)
         #expect(session.tokens.read() == nil)
         #expect(body(FixtureAPI.requests.last) == ["confirm": true] as NSDictionary)
+    }
+
+    @Test func deletingWithoutAConfirmedAddressPromisesNoEmail() async throws {
+        let session = Session.fixture(.member, token: "tok")
+        let json = #"{"id":"m-apple","email":null,"email_verified":false,"apple_linked":true,"status":"active","is_demo":false,"access":true,"subscription":null}"#
+        let me = try JSONDecoder().decode(Me.self, from: Data(json.utf8))
+        await DeleteAccountModel().delete(session, me: me)
+        #expect(session.deleted)
+        #expect(session.deletedLine == "You are signed out.")
+
+        let account = AccountModel()
+        let member = Session.fixture(.member, token: "tok")
+        await account.load(member)
+        await DeleteAccountModel().delete(member, me: try #require(account.me))
+        #expect(member.deletedLine == "You are signed out. We will email you when it is done.")
+    }
+
+    @Test func deletingShowsThePaidTimeFirst() async {
+        let session = Session.fixture(.member, token: "tok")
+        let model = DeleteAccountModel()
+        await model.preview(session)
+        #expect(model.previewLines == ["Your membership is paid until 14 January.",
+                                       "Cancel instead and keep watching until 14 January"])
+        #expect(model.canDelete)
+        #expect(FixtureAPI.requests.map(\.path) == ["/api/account/delete"])
+        #expect(body(FixtureAPI.requests.first) == [:] as NSDictionary)
+        #expect(!session.deleted)
+    }
+
+    @Test func deletingStillWorksWhenThePaidTimeCannotLoad() async throws {
+        let session = Session.fixture(.member, token: "tok")
+        let account = AccountModel()
+        await account.load(session)
+        let me = try #require(account.me)
+        FixtureAPI.offline("/api/account/delete")
+        let model = DeleteAccountModel()
+        #expect(!model.canDelete)
+        await model.preview(session)
+        #expect(model.previewLines == ["We could not check whether you have paid time left. Deleting ends any paid time at once."])
+        #expect(model.canDelete)
+
+        FixtureAPI.online("/api/account/delete")
+        await model.delete(session, me: me)
+        #expect(session.deleted)
     }
 
     @Test func demoAccountGetsAPlainLine() async throws {

@@ -5,17 +5,14 @@ import FoundationNetworking
 import Testing
 @testable import FloowKit
 
-final class MemoryTokenStore: TokenStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var token: String?
-
-    init(_ token: String? = nil) {
-        self.token = token
+@Suite struct TokenStoreTests {
+    @Test func deletingIfStoredLeavesAnotherToken() throws {
+        let store = MemoryTokenStore("new")
+        store.delete(ifStored: "old")
+        #expect(store.read() == "new")
+        store.delete(ifStored: "new")
+        #expect(store.read() == nil)
     }
-
-    func read() -> String? { lock.withLock { token } }
-    func write(_ token: String) throws { lock.withLock { self.token = token } }
-    func delete() { lock.withLock { token = nil } }
 }
 
 private struct Recorded {

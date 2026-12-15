@@ -165,6 +165,18 @@ private func report(_ seq: Int, _ position: Int, _ played: Int, final: Bool? = n
         #expect(await p.sent().suffix(1) == [report(3, 5_000, 0)])
     }
 
+    @Test func aReportThatFailsWhileTheNextIsQueuedGoesWithIt() async {
+        let p = Player()
+        p.server.fail(with: URLError(.notConnectedToInternet))
+        p.reporter.playing()
+        p.at(5_000, position: 5_000)
+        p.reporter.paused()
+        // Queued while the first is still out, as a Close flushes and stops at once
+        p.reporter.paused()
+        p.reporter.stop()
+        #expect(await p.sent() == [report(1, 5_000, 5_000), report(1, 5_000, 5_000), report(2, 5_000, 0)])
+    }
+
     @Test(arguments: [400, 404, 415])
     func otherRefusalsAreNotResent(status: Int) async {
         let p = Player()

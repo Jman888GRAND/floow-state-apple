@@ -153,7 +153,11 @@ final class ScreenTests: XCTestCase {
 
         app.buttons["Delete account"].tap()
         XCTAssertTrue(app.buttons["Delete my account"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Cancel instead"].exists)
+        // The paid time and the alternative, as plain text with no button or link
+        XCTAssertTrue(app.staticTexts["Your membership is paid until 14 January."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Cancel instead and keep watching until 14 January"].exists)
+        XCTAssertFalse(app.buttons["Cancel instead and keep watching until 14 January"].exists)
+        XCTAssertFalse(app.links.firstMatch.exists)
         try check(app, "10 Delete account")
     }
 
@@ -266,8 +270,12 @@ final class ScreenTests: XCTestCase {
         app.tabBars.buttons["Account"].tap()
         XCTAssertTrue(app.buttons["Delete account"].waitForExistence(timeout: 5))
         app.buttons["Delete account"].tap()
-        XCTAssertTrue(app.buttons["Delete my account"].waitForExistence(timeout: 5))
-        app.buttons["Delete my account"].tap()
+        let delete = app.buttons["Delete my account"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        // It can be pressed once the paid time has been checked
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: delete)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
+        delete.tap()
         XCTAssertTrue(app.staticTexts["This is the demo account, so it cannot be changed."].waitForExistence(timeout: 5))
         try check(app, "12 Demo delete account")
         XCTAssertEqual(app.state, .runningForeground)
@@ -318,7 +326,8 @@ final class ScreenTests: XCTestCase {
         let code = app.textFields["Code"]
         XCTAssertTrue(code.waitForExistence(timeout: 5))
         code.tap()
-        code.typeText(FixtureCode.wrong)
+        // The stand-in API refuses this one code (Fixtures.swift)
+        code.typeText("000000")
         app.buttons["Sign in"].tap()
         XCTAssertTrue(app.staticTexts["That code is not right or has expired. Check the latest email, or send a new code."].waitForExistence(timeout: 5))
         try check(app, "19 Wrong code")
@@ -347,9 +356,4 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Your membership is active."].waitForExistence(timeout: 5))
         try check(app, "22 Account at accessibility XL")
     }
-}
-
-/// The stand-in API's codes: any other six digits sign in.
-private enum FixtureCode {
-    static let wrong = "000000"
 }

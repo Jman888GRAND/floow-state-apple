@@ -302,13 +302,15 @@ extension PhoneTests {
         #expect(reports("c-bi-1").count == 2)
     }
 
-    @Test func aLoadThatFailsDisconnectsWithoutStoppingTheTV() async throws {
+    @Test func aLoadThatFailsLeavesTheTVAlone() async throws {
         let cast = FixtureCast()
         cast.loadError = URLError(.timedOut)
         let (model, _, _) = try await makePlayer("c-bi-1", cast: cast)
         model.playOnTv()
         cast.connect("Living room")
-        try await until { cast.disconnects == 1 }
+        try await until { cast.detaches == 1 }
+        // Ending the session would stop the receiver when this phone is its only sender
+        #expect(cast.device == "Living room")
         #expect(cast.stops == 0)
         #expect(model.screen == .before)
         #expect(model.watching == .none)
@@ -328,7 +330,7 @@ extension PhoneTests {
 
         model.stopTv()
         #expect(cast.stops == 1)
-        #expect(cast.disconnects == 0)
+        #expect(cast.detaches == 0)
         #expect(model.screen == .before)
         #expect(model.watching == .none)
         #expect(model.resumeMs == 800_000)
@@ -392,7 +394,8 @@ extension PhoneTests {
         #expect(model.error == "This class could not start. Check your connection and try again.")
         #expect(grants("c-bi-1").count == 2)
         #expect(cast.loads.isEmpty)
-        #expect(cast.disconnects == 1)
+        #expect(cast.detaches == 1)
+        #expect(cast.device == "Living room")
         #expect(cast.stops == 0)
         #expect(model.screen == .before)
         #expect(model.watching == .none)
@@ -428,7 +431,8 @@ extension PhoneTests {
         try await until { model.watching == .tv }
         cast.position = 1_504_000
         cast.send(.stopped(failed: false))
-        #expect(cast.disconnects == 1)
+        #expect(cast.detaches == 1)
+        #expect(cast.device == "Living room")
         #expect(model.screen == .before)
         #expect(model.resumeMs == 1_504_000)
     }
@@ -441,10 +445,131 @@ extension PhoneTests {
         try await until { model.watching == .tv }
         cast.position = 1_504_000
         // The TV is switched off: the session ends, as from another phone
-        cast.disconnect()
+        cast.sessionEnded()
         #expect(model.watching == .none)
         #expect(model.screen == .before)
         #expect(model.resumeMs == 1_504_000)
+    }
+
+    @Test func aPlayHereWhileTheTVLoadsPausesAndReportsNothing() async throws {
+        let cast = FixtureCast()
+        cast.connect("Living room")
+        let (model, clock, _) = try await makePlayer("c-bi-1", cast: cast)
+        await model.play()
+        let spy = PauseCountingPlayer()
+        model.video.player = spy
+        model.playerStatus(.playing)
+        clock.ms += 5_000
+        cast.holdLoads = true
+        model.playOnTv()
+        try await until { cast.loads.count == 1 }
+        // The time played here is reported as the TV takes over
+        try await until { reports("c-bi-1").count == 1 }
+
+        // The lock screen plays the class here while the TV is still loading it
+        let pausesBefore = spy.pauses.value
+        model.playerStatus(.playing)
+        #expect(spy.pauses.value > pausesBefore)
+        clock.ms += 15_000
+        clock.tick()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(reports("c-bi-1").count == 1)
+
+        cast.finishLoad()
+        try await until { model.watching == .tv }
+    }
+
+    @Test func aSecondClassOnTheTVTakesItFromTheFirstPage() async throws {
+        let cast = FixtureCast()
+        let (first, _, session) = try await makePlayer("c-bi-1", cast: cast)
+        first.playOnTv()
+        cast.connect("Living room")
+        try await until { first.watching == .tv }
+
+        let second = PlayerModel(classId: "c-strength-1", session: session)
+        second.title = "Long strength"
+        second.playOnTv()
+        try await until { second.watching == .tv }
+        // The first page lets the TV go without touching it
+        #expect(first.watching == .none)
+        #expect(first.screen == .before)
+        first.stopTv()
+        #expect(cast.stops == 0)
+
+        // Only the class on the TV ends there
+        cast.send(.finished)
+        try await until { second.screen == .end }
+        #expect(first.screen == .before)
+        #expect(cast.stops == 1)
+    }
+
+    @Test func stopLeavesAClassAnotherPhoneLoadedOnTheTV() async throws {
+        let cast = FixtureCast()
+        let (model, _, _) = try await makePlayer("c-bi-1", cast: cast)
+        model.playOnTv()
+        cast.connect("Living room")
+        try await until { model.watching == .tv }
+        cast.position = 1_504_000
+        cast.otherSenderLoads("play.someone-else")
+        model.stopTv()
+        #expect(cast.stops == 0)
+        #expect(model.watching == .none)
+        #expect(model.screen == .before)
+        // The TV's place is that other class's, not this one's
+        #expect(model.resumeMs == 754_000)
+    }
+
+    // MARK: A stream that fails here
+
+    @Test func aStreamThatFailsStopsTheClockAndPlaysAgainOnTheSameGrant() async throws {
+        let (model, clock, _) = try await makePlayer("c-bi-1")
+        await model.play()
+        model.playerStatus(.playing)
+        clock.ms += 5_000
+        let failed = model.video.player?.currentItem
+        model.streamFailed()
+        #expect(model.screen == .before)
+        #expect(model.watching == .none)
+        #expect(model.resumeMs == 754_000)
+        #expect(model.error == "This class stopped playing. Press Play to carry on.")
+        try await until { reports("c-bi-1").count == 1 }
+        #expect(json(reports("c-bi-1").first) == ["seq": 1, "position_ms": 754_000, "played_ms_delta": 5_000] as NSDictionary)
+        clock.ms += 15_000
+        clock.tick()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(reports("c-bi-1").count == 1)
+
+        let restartedAt = clock.ms
+        await model.play()
+        #expect(grants("c-bi-1").count == 1)
+        #expect(model.error == nil)
+        #expect(model.screen == .room)
+        #expect(model.startAt == 754_000)
+        let item = try #require(model.video.player?.currentItem)
+        #expect(item !== failed)
+        // The same play reports on, numbered above what it sent before
+        model.playerStatus(.playing)
+        clock.ms += 15_000
+        clock.tick()
+        try await until { reports("c-bi-1").count == 2 }
+        #expect(json(reports("c-bi-1").last)
+                == ["seq": restartedAt + 1, "position_ms": 754_000, "played_ms_delta": 15_000] as NSDictionary)
+    }
+
+    @Test func aStreamThatFailsAfterItsGrantRanOutPlaysOnANewGrant() async throws {
+        let (model, clock, _) = try await makePlayer("c-bi-1")
+        await model.play()
+        model.streamFailed()
+        clock.ms += 3_600_000
+        await model.play()
+        #expect(grants("c-bi-1").count == 2)
+        #expect(model.screen == .room)
+        #expect(model.startAt == 754_000)
+        #expect(model.video.player?.currentItem != nil)
+    }
+
+    @Test func muxDataIsOff() {
+        #expect(Bundle.main.object(forInfoDictionaryKey: "FloowMuxEnvKey") == nil)
     }
 
     // MARK: Stale answers
