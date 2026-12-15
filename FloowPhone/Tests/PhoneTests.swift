@@ -230,6 +230,214 @@ struct PhoneTests {
         #expect(request.nonce == FixtureAPI.appleNonce)
     }
 
+    // MARK: Sign-in codes
+
+    /// Stands in for the 30 seconds before Send a new code: each wait lasts until `advance()`.
+    @MainActor private final class TestClock {
+        private(set) var waits: [Duration] = []
+        private var pending: [CheckedContinuation<Void, Never>] = []
+
+        func wait(_ duration: Duration) async {
+            waits.append(duration)
+            await withCheckedContinuation { pending.append($0) }
+        }
+
+        func advance() {
+            let due = pending
+            pending = []
+            due.forEach { $0.resume() }
+        }
+    }
+
+    @MainActor private final class Spoken {
+        var lines: [String] = []
+    }
+
+    /// Lets the tasks the model started run until `done`.
+    private func settle(_ done: () -> Bool) async {
+        for _ in 0..<1000 where !done() { await Task.yield() }
+    }
+
+    private static let tooManyTries = "Too many wrong codes. Send a new code. If that one does not work either, try again in an hour."
+
+    private func codeStep(_ session: Session, _ clock: TestClock) async -> SignInModel {
+        let model = SignInModel(wait: { await clock.wait($0) })
+        model.email = "member@example.com"
+        await model.sendCode(session)
+        return model
+    }
+
+    @Test func sendANewCodeWaitsThirtySecondsAfterEverySend() async {
+        let session = Session.fixture(.member)
+        let clock = TestClock()
+        let model = await codeStep(session, clock)
+        #expect(model.step == .code)
+        #expect(!model.canResend)
+        await settle { clock.waits.count == 1 }
+        #expect(clock.waits == [.seconds(30)])
+        #expect(!model.canResend)
+
+        clock.advance()
+        await settle { model.canResend }
+        #expect(model.canResend)
+
+        model.code = "12"
+        await model.resend(session)
+        #expect(model.sent == "We sent a new code to member@example.com.")
+        #expect(model.code.isEmpty)
+        #expect(model.codeError == nil)
+        #expect(!model.canResend)
+        await settle { clock.waits.count == 2 }
+        #expect(clock.waits == [.seconds(30), .seconds(30)])
+
+        clock.advance()
+        await settle { model.canResend }
+        #expect(model.canResend)
+        #expect(FixtureAPI.requests.map(\.path) == ["/api/auth/code/request", "/api/auth/code/request"])
+        #expect(body(FixtureAPI.requests.last) == ["email": "member@example.com"] as NSDictionary)
+    }
+
+    @Test func aNewCodeThatCannotBeSentSaysWhyInTheCodeLine() async {
+        let session = Session.fixture(.member)
+        let clock = TestClock()
+        let model = await codeStep(session, clock)
+        await settle { clock.waits.count == 1 }
+        clock.advance()
+        await settle { model.canResend }
+
+        FixtureAPI.codeRequestsLimited(true)
+        await model.resend(session)
+        #expect(model.codeError == "Too many codes requested. Try again later.")
+        #expect(model.emailError == nil)
+        #expect(model.sent == "We sent a code to member@example.com.")
+        #expect(model.step == .code)
+        // Nothing was sent, so the link works again at once
+        #expect(model.canResend)
+        #expect(clock.waits.count == 1)
+    }
+
+    @Test func aSpentCodeIsReplacedByANewCodeThatWorks() async {
+        let session = Session.fixture(.member)
+        let clock = TestClock()
+        let model = await codeStep(session, clock)
+        FixtureAPI.codeLimit(.spent)
+        model.code = "123456"
+        await model.verify(session)
+        #expect(model.codeError == Self.tooManyTries)
+        #expect(!session.signedIn)
+
+        await settle { clock.waits.count == 1 }
+        clock.advance()
+        await settle { model.canResend }
+        #expect(model.canResend)
+        await model.resend(session)
+        #expect(model.codeError == nil)
+        #expect(model.sent == "We sent a new code to member@example.com.")
+
+        model.code = "654321"
+        await model.verify(session)
+        #expect(model.codeError == nil)
+        #expect(session.signedIn)
+        clock.advance()
+    }
+
+    @Test func theHourlyLimitRefusesTheNewCodeTooAndKeepsSendANewCode() async {
+        let session = Session.fixture(.member)
+        let clock = TestClock()
+        let model = await codeStep(session, clock)
+        FixtureAPI.codeLimit(.locked)
+        model.code = "123456"
+        await model.verify(session)
+        #expect(model.codeError == Self.tooManyTries)
+
+        await settle { clock.waits.count == 1 }
+        clock.advance()
+        await settle { model.canResend }
+        await model.resend(session)
+        #expect(model.codeError == nil)
+        #expect(model.sent == "We sent a new code to member@example.com.")
+
+        model.code = "654321"
+        await model.verify(session)
+        #expect(model.codeError == Self.tooManyTries)
+        #expect(!session.signedIn)
+        await settle { clock.waits.count == 2 }
+        clock.advance()
+        await settle { model.canResend }
+        #expect(model.canResend)
+        #expect(FixtureAPI.requests.map(\.path) == [
+            "/api/auth/code/request", "/api/auth/code/verify", "/api/auth/code/request", "/api/auth/code/verify",
+        ])
+    }
+
+    @Test func signInErrorsUseTheWebsitesWords() async {
+        let session = Session.fixture(.member)
+        let model = SignInModel()
+        model.email = "member.example.com"
+        await model.sendCode(session)
+        #expect(model.emailError == "Enter an email address like name@example.com.")
+        #expect(FixtureAPI.requests.isEmpty)
+
+        FixtureAPI.codeRequestsLimited(true)
+        model.email = "member@example.com"
+        await model.sendCode(session)
+        #expect(model.emailError == "Too many codes requested. Try again later.")
+        #expect(model.step == .start)
+
+        FixtureAPI.codeRequestsLimited(false)
+        await model.sendCode(session)
+        #expect(model.emailError == nil)
+        model.code = "000000"
+        await model.verify(session)
+        #expect(model.codeError == "That code is not right or has expired. Check the latest email, or send a new code.")
+
+        FixtureAPI.codeLimit(.locked)
+        await model.verify(session)
+        #expect(model.codeError == Self.tooManyTries)
+    }
+
+    @Test func signInErrorsAndConfirmationsAreAnnouncedOnceEach() async {
+        let spoken = Spoken()
+        let real = announcer
+        announcer = { spoken.lines.append($0) }
+        defer { announcer = real }
+
+        let session = Session.fixture(.member)
+        let clock = TestClock()
+        let model = SignInModel(wait: { await clock.wait($0) })
+        model.email = "nope"
+        await model.sendCode(session)
+        model.email = "member@example.com"
+        await model.sendCode(session)
+        model.code = "000000"
+        await model.verify(session)
+
+        await settle { clock.waits.count == 1 }
+        clock.advance()
+        await settle { model.canResend }
+        FixtureAPI.codeRequestsLimited(true)
+        await model.resend(session)
+        FixtureAPI.codeRequestsLimited(false)
+        await model.resend(session)
+
+        FixtureAPI.offline("/api/auth/apple/nonce")
+        await model.prepareApple(session)
+        // Still failing: the line stays and is not read again
+        await model.prepareApple(session)
+        model.appleFailed(AppleCredentialMissing())
+
+        #expect(spoken.lines == [
+            "Enter an email address like name@example.com.",
+            "We sent a code to member@example.com.",
+            "That code is not right or has expired. Check the latest email, or send a new code.",
+            "Too many codes requested. Try again later.",
+            "We sent a new code to member@example.com.",
+            "Sign in with Apple did not start. Try again, or use your email.",
+            "Sign in with Apple did not work. Try again, or use your email.",
+        ])
+        clock.advance()
+    }
+
     // MARK: Messages
 
     @Test func messageAboutAClassNamesTheClass() async {

@@ -369,6 +369,53 @@ final class ScreenTests: XCTestCase {
         try check(app, "20 No network")
     }
 
+    /// Sign in with Apple first, then "or", then email. Send a new code works 30 seconds after each code is sent.
+    @MainActor
+    func testSignInNewCode() throws {
+        continueAfterFailure = false
+        let app = launch("member")
+        let email = app.textFields["Email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 20))
+        let apple = app.buttons["Sign in with Apple"]
+        let or = app.staticTexts["or"]
+        let send = app.buttons["Send code"]
+        XCTAssertTrue(apple.exists, "Sign in with Apple")
+        XCTAssertTrue(or.exists, "the or divider")
+        XCTAssertTrue(app.staticTexts["Sign in with the email your membership uses."].exists)
+        XCTAssertLessThan(apple.frame.maxY, or.frame.minY, "Sign in with Apple comes first")
+        XCTAssertLessThan(or.frame.maxY, email.frame.minY, "the divider sits between Apple and email")
+        XCTAssertLessThan(email.frame.maxY, send.frame.minY, "Send code follows the email")
+        assertFullWidth(app, apple, "Sign in with Apple")
+        email.tap()
+        email.typeText("member@example.com")
+        assertAboveKeyboard(app, send, "Send code")
+        send.tap()
+
+        let code = app.textFields["Code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 5))
+        let sent = Date()
+        let resend = app.buttons["Send a new code"]
+        XCTAssertTrue(resend.exists, "Send a new code")
+        XCTAssertFalse(resend.isEnabled, "Send a new code waits 30 seconds")
+        code.tap()
+        code.typeText("12")
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: resend)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 45), .completed)
+        XCTAssertGreaterThan(Date().timeIntervalSince(sent), 25, "Send a new code came back too soon")
+        resend.tap()
+        XCTAssertTrue(app.staticTexts["We sent a new code to member@example.com."].waitForExistence(timeout: 5))
+        XCTAssertEqual(code.value as? String ?? "", "", "the old code is cleared")
+        XCTAssertTrue(code.value(forKey: "hasKeyboardFocus") as? Bool ?? false, "the code box has the cursor")
+        XCTAssertFalse(resend.isEnabled, "Send a new code waits again")
+        try check(app, "02a Sign in, new code sent")
+
+        code.typeText("000000")
+        app.buttons["Sign in"].tap()
+        XCTAssertTrue(app.staticTexts["That code is not right or has expired. Check the latest email, or send a new code."].waitForExistence(timeout: 5))
+        XCTAssertTrue(resend.exists, "Send a new code after a wrong code")
+        try check(app, "02b Sign in, wrong code")
+    }
+
     /// The paid time could not load: Delete waits, with Try again.
     @MainActor
     func testDeleteWhenThePaidTimeCannotLoad() throws {

@@ -21,6 +21,14 @@ final class FixtureAPI: URLProtocol {
         case visitor
     }
 
+    /// Why a sign-in code is refused with 429 too_many_tries, as the API does on iOS
+    enum CodeLimit: Sendable {
+        /// The code had too many wrong tries: a new code works
+        case spent
+        /// The address's hourly limit: every code is refused, a new one too, until the hour has passed
+        case locked
+    }
+
     struct Request: Sendable {
         let method: String
         let path: String
@@ -47,6 +55,8 @@ final class FixtureAPI: URLProtocol {
         var appleOutage = false
         var appleRateLimited = false
         var email = "member@example.com"
+        var codeLimit: CodeLimit?
+        var codeRequestsLimited = false
     }
 
     private static let state = State()
@@ -73,6 +83,8 @@ final class FixtureAPI: URLProtocol {
             state.appleOutage = false
             state.appleRateLimited = false
             state.email = "member@example.com"
+            state.codeLimit = nil
+            state.codeRequestsLimited = false
         }
     }
 
@@ -118,6 +130,16 @@ final class FixtureAPI: URLProtocol {
     /// The member account's email address.
     static func email(_ address: String) {
         state.lock.withLock { state.email = address }
+    }
+
+    /// Sign-in codes are refused with 429 too_many_tries.
+    static func codeLimit(_ limit: CodeLimit) {
+        state.lock.withLock { state.codeLimit = limit }
+    }
+
+    /// Code requests answer 429 rate_limited until called again with false.
+    static func codeRequestsLimited(_ on: Bool) {
+        state.lock.withLock { state.codeRequestsLimited = on }
     }
 
     /// Sign in with Apple answers 503 not_configured, as the API does before it has Apple's keys.
@@ -192,9 +214,13 @@ final class FixtureAPI: URLProtocol {
         if s.revoked.contains(path) { return (401, #"{"error":"session_revoked"}"#) }
         switch (request.method, path) {
         case ("POST", "/api/auth/code/request"):
+            if s.codeRequestsLimited { return (429, #"{"error":"rate_limited"}"#) }
+            // A new code replaces a spent one; the hourly limit stays
+            if s.codeLimit == .spent { s.codeLimit = nil }
             return (200, #"{"sent":true}"#)
         case ("POST", "/api/auth/code/verify"):
             let code = request.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["code"] as? String
+            if s.codeLimit != nil { return (429, #"{"error":"too_many_tries"}"#) }
             if code == "000000" { return (400, #"{"error":"code_invalid"}"#) }
             return (200, #"{"token":"tok-\#(s.scenario.rawValue)","member":\#(me(s.scenario, email: s.email))}"#)
         case ("POST", "/api/auth/apple/nonce"):

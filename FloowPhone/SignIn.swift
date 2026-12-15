@@ -24,6 +24,16 @@ final class SignInModel {
 
     private var address: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    @ObservationIgnored private let wait: @MainActor (Duration) async throws -> Void
+
+    init(wait: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+        self.wait = wait
+    }
+
+    var canResend: Bool { false }
+
+    func resend(_ session: Session) async {}
+
     func sendCode(_ session: Session) async {
         emailError = nil
         guard address.contains("@") else {

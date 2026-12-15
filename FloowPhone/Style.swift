@@ -14,6 +14,8 @@ enum Palette {
     static var field: Color { Color(hex: 0xFBF9F4) }
     static var line: Color { Color(hex: 0x1F1715, opacity: 0.14) }
     static var lineStrong: Color { Color(hex: 0x1F1715, opacity: 0.32) }
+    /// A text box's edge: 3.82:1 on the ground, so the box can be seen
+    static var fieldEdge: Color { Color(hex: 0x1F1715, opacity: 0.55) }
     static var shade: Color { Color(hex: 0xDCD5C8) }
     /// The player room and the TV
     static var dark: Color { Color(hex: 0x1F1715) }
@@ -89,7 +91,7 @@ extension View {
             .padding(.vertical, 8)
             .frame(minHeight: 48)
             .background(Palette.field)
-            .overlay(Rectangle().stroke(Palette.lineStrong, lineWidth: 1))
+            .overlay(Rectangle().stroke(Palette.fieldEdge, lineWidth: 1))
     }
 
     /// A signed-in screen: the ground colour, the wordmark at the top, and the screen's name for VoiceOver.
@@ -121,6 +123,36 @@ struct Thumb: View {
         Palette.shade
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
             .accessibilityHidden(true)
+    }
+}
+
+/// Says a line to VoiceOver. The tests swap it for a spy.
+@MainActor var announcer: @MainActor (String) -> Void ={ AccessibilityNotification.Announcement($0).post() }
+
+/// VoiceOver reads an error or confirmation once, when it appears.
+@MainActor func announce(_ line: String) {
+    announcer(line)
+}
+
+/// Something that failed: the line in a tinted box with a brass left edge, and Try again inside when it can be retried.
+struct ErrorBox: View {
+    let line: String
+    var retry: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(line)
+                .bodyText()
+                .fixedSize(horizontal: false, vertical: true)
+            if let retry {
+                Button("Try again", action: retry)
+                    .buttonStyle(.primary)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.tint)
+        .overlay(alignment: .leading) { Palette.brass.frame(width: 2) }
     }
 }
 
