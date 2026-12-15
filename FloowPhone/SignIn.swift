@@ -68,6 +68,8 @@ final class SignInModel {
     private var requestNonce: String?
     /// The last nonce fetch failed: the screen offers to try again
     private(set) var appleRetry = false
+    /// The failure passes by itself, so the screen asks again every 5 seconds
+    private var applePolls = false
 
     /// A nonce this close to running out counts as spent, so Apple's sheet has time to finish with it.
     private static let nonceMarginMs = 60_000
@@ -83,7 +85,7 @@ final class SignInModel {
     /// when the API has refused, as it does before Sign in with Apple is set up.
     var appleNextFetch: Duration? {
         if let left = appleNonceLeft { return max(left, .seconds(5)) }
-        return appleRetry ? .seconds(5) : nil
+        return applePolls ? .seconds(5) : nil
     }
 
     /// Fetches a nonce unless the current one is still usable.
@@ -94,15 +96,19 @@ final class SignInModel {
             let issued = try await session.api.appleNonce(AppleNonceRequest(clientId: AppleID.clientId))
             appleExpiresAt = issued.expiresAt
             appleNonce = issued.nonce
+            applePolls = false
             if appleRetry {
                 appleRetry = false
                 appleError = nil
             }
         } catch {
-            // A lost connection or a server error passes; not_configured stays until Sign in with Apple is set up
+            // A lost connection or a server error passes, so it is asked again; after too many tries the member tries
+            // again when ready; not_configured stays until Sign in with Apple is set up
             if let error = error as? APIError {
-                appleRetry = error.status >= 500 && error.code != "not_configured"
+                applePolls = error.status >= 500 && error.code != "not_configured"
+                appleRetry = applePolls || error.status == 429
             } else {
+                applePolls = true
                 appleRetry = true
             }
             appleError = session.line(for: error, Lines.with(["not_configured": "Sign in with Apple is not available yet. Use your email."]),
