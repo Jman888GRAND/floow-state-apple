@@ -1,0 +1,281 @@
+import AVFoundation
+import FloowKit
+import Foundation
+import Testing
+@testable import FloowPhone
+
+/// A clock the test moves, and the reporter's 15 s tick, fired by hand.
+@MainActor private final class TestClock {
+    var ms = Int(Date().timeIntervalSince1970 * 1000)
+    var ticks: [@MainActor @Sendable () -> Void] = []
+
+    func tick() {
+        for tick in ticks { tick() }
+    }
+}
+
+// In the PhoneTests suite, so these run one at a time against the one stand-in API.
+extension PhoneTests {
+    private func makePlayer(_ classId: String, cast: FixtureCast? = nil) async throws -> (PlayerModel, TestClock, Session) {
+        let session = Session.fixture(.member, token: "tok", cast: cast)
+        let clock = TestClock()
+        let model = PlayerModel(classId: classId, session: session, now: { clock.ms },
+                                schedule: { _, tick in
+                                    clock.ticks.append(tick)
+                                    return {}
+                                })
+        model.title = FixtureAPI.classes.first { $0.id == classId }?.title ?? ""
+        model.restore(try await session.api.progress(classId: classId))
+        return (model, clock, session)
+    }
+
+    private func json(_ request: FixtureAPI.Request?) -> NSDictionary? {
+        request?.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? NSDictionary }
+    }
+
+    private func grants(_ classId: String) -> [FixtureAPI.Request] {
+        FixtureAPI.requests.filter { $0.method == "POST" && $0.path == "/api/play/\(classId)" }
+    }
+
+    private func reports(_ classId: String) -> [FixtureAPI.Request] {
+        FixtureAPI.requests.filter { $0.path == "/api/plays/play.\(classId)/report" }
+    }
+
+    private func until(_ done: @MainActor () -> Bool) async throws {
+        for _ in 0..<500 where !done() {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(done())
+    }
+
+    // MARK: Play
+
+    @Test func playStartsAtTheResumePositionAndReportsAfter15Seconds() async throws {
+        let (model, clock, _) = try await makePlayer("c-bi-1")
+        #expect(model.resumeMs == 754_000)
+        await model.play()
+        #expect(model.screen == .room)
+        #expect(model.watching == .local)
+        #expect(model.startAt == 754_000)
+        let grant = grants("c-bi-1")
+        #expect(grant.count == 1)
+        #expect(grant.first?.authorization == "Bearer tok")
+        #expect(json(grant.first) == [:] as NSDictionary)
+        #expect(reports("c-bi-1").isEmpty)
+
+        model.playerStatus(.playing)
+        clock.ms += 15_000
+        clock.tick()
+        try await until { reports("c-bi-1").count == 1 }
+        let report = reports("c-bi-1").first
+        #expect(report?.authorization == "Play rc.c-bi-1")
+        #expect(json(report) == ["seq": 1, "position_ms": 754_000, "played_ms_delta": 15_000] as NSDictionary)
+    }
+
+    @Test func finishedClassStartsAtTheBeginning() async throws {
+        let (model, _, _) = try await makePlayer("c-strength-1")
+        #expect(model.resumeMs == 0)
+        await model.play()
+        #expect(model.startAt == 0)
+    }
+
+    @Test func refusedPlaySaysWhy() async throws {
+        let session = Session.fixture(.lapsed, token: "tok")
+        let model = PlayerModel(classId: "c-bi-1", session: session)
+        await model.play()
+        #expect(model.screen == .before)
+        #expect(model.error == "Your membership is not active.")
+        #expect(model.video.player == nil)
+    }
+
+    // MARK: End screen
+
+    @Test func endScreenThanksAndShowsTheNextClassWithoutPlayingIt() async throws {
+        let (model, clock, session) = try await makePlayer("c-strength-1")
+        await model.play()
+        model.playerStatus(.playing)
+        clock.ms += 20_000
+        await model.ended()
+        #expect(model.screen == .end)
+        #expect(model.watching == .none)
+        #expect(model.resumeMs == 0)
+        #expect(model.next?.id == "c-bi-1")
+        try await until { reports("c-strength-1").count == 1 }
+        #expect(json(reports("c-strength-1").first)
+                == ["seq": 1, "position_ms": 0, "played_ms_delta": 20_000, "final": true] as NSDictionary)
+        // Nothing plays on: no item in the player and no second grant
+        #expect(model.video.player?.currentItem == nil)
+        #expect(grants("c-strength-1").count == 1)
+
+        model.done()
+        #expect(model.screen == .before)
+        #expect(session.place == .today)
+    }
+
+    @Test func endScreenLeavesOutTodaysClassWhenItIsThisOne() async throws {
+        let (model, _, _) = try await makePlayer("c-bi-1")
+        await model.play()
+        await model.ended()
+        #expect(model.screen == .end)
+        #expect(model.next == nil)
+    }
+
+    // MARK: Background audio
+
+    @Test func playbackKeepsGoingInTheBackgroundForAirPlay() async throws {
+        let (model, _, _) = try await makePlayer("c-bi-1")
+        await model.play()
+        #expect(AVAudioSession.sharedInstance().category == .playback)
+        let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
+        #expect(modes?.contains("audio") == true)
+    }
+
+    // MARK: Chromecast
+
+    @Test func castSettingsComeFromTheBuild() {
+        #expect(Bundle.main.object(forInfoDictionaryKey: "FloowCastAppID") as? String == "F00DCAFE")
+        #expect(Bundle.main.object(forInfoDictionaryKey: "NSBonjourServices") as? [String]
+                == ["_googlecast._tcp", "_F00DCAFE._googlecast._tcp"])
+        let why = Bundle.main.object(forInfoDictionaryKey: "NSLocalNetworkUsageDescription") as? String
+        #expect(why?.isEmpty == false)
+        // No receiver app ID, no Chromecast
+        #expect(GoogleCast.make(appID: "") == nil)
+    }
+
+    @Test func playOnTVOpensThePickerBeforeAskingForTheClass() async throws {
+        let cast = FixtureCast()
+        let (model, _, _) = try await makePlayer("c-bi-1", cast: cast)
+        model.playOnTv()
+        #expect(cast.chosen == 1)
+        #expect(grants("c-bi-1").isEmpty)
+
+        cast.connect("Living room")
+        try await until { model.watching == .tv }
+        #expect(json(grants("c-bi-1").first) == ["casting": "chromecast"] as NSDictionary)
+        #expect(cast.loads == [CastLoad(
+            contentID: "play.c-bi-1", title: "Morning flow", startMs: 754_000, autoplay: true,
+            customData: ["play_id": "play.c-bi-1", "report_credential": "rc.c-bi-1",
+                         "playback_id": "pb.c-bi-1", "playback_token": "pt.c-bi-1"])])
+        #expect(model.screen == .room)
+        #expect(model.tvName == "Living room")
+        #expect(model.video.player == nil)
+    }
+
+    @Test func connectingATVStopsTheAppsReporter() async throws {
+        let cast = FixtureCast()
+        let (model, clock, _) = try await makePlayer("c-bi-1", cast: cast)
+        await model.play()
+        model.playerStatus(.playing)
+        clock.ms += 15_000
+        clock.tick()
+        try await until { reports("c-bi-1").count == 1 }
+
+        clock.ms += 5_000
+        model.playOnTv()
+        cast.connect("Living room")
+        try await until { model.watching == .tv }
+        // Before the load: the time played here is reported, then the reporter stops
+        try await until { reports("c-bi-1").count == 2 }
+        #expect(json(reports("c-bi-1").last) == ["seq": 2, "position_ms": 754_000, "played_ms_delta": 5_000] as NSDictionary)
+        #expect(cast.loads.first?.startMs == 754_000)
+        #expect(model.video.player?.rate == 0)
+
+        clock.ms += 15_000
+        model.playerStatus(.playing)
+        clock.tick()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(reports("c-bi-1").count == 2)
+    }
+
+    @Test func aLoadThatFailsDisconnectsWithoutStoppingTheTV() async throws {
+        let cast = FixtureCast()
+        cast.loadError = URLError(.timedOut)
+        let (model, _, _) = try await makePlayer("c-bi-1", cast: cast)
+        model.playOnTv()
+        cast.connect("Living room")
+        try await until { cast.disconnects == 1 }
+        #expect(cast.stops == 0)
+        #expect(model.screen == .before)
+        #expect(model.watching == .none)
+        #expect(model.resumeMs == 754_000)
+        #expect(model.error == "This class could not start. Check your connection and try again.")
+    }
+
+    @Test func stopSendsStopAndTheAppReportsAgainOnlyOnceItPlaysHere() async throws {
+        let cast = FixtureCast()
+        let (model, clock, _) = try await makePlayer("c-bi-1", cast: cast)
+        await model.play()
+        model.playOnTv()
+        cast.connect("Living room")
+        try await until { model.watching == .tv }
+        cast.send(.position(800_000))
+        #expect(model.resumeMs == 800_000)
+
+        model.stopTv()
+        #expect(cast.stops == 1)
+        #expect(cast.disconnects == 0)
+        #expect(model.screen == .before)
+        #expect(model.watching == .none)
+        #expect(model.resumeMs == 800_000)
+
+        let before = reports("c-bi-1").count
+        clock.tick()
+        await model.play()
+        #expect(model.startAt == 800_000)
+        clock.tick()
+        #expect(reports("c-bi-1").count == before)
+
+        // A real playing event here starts a reporter numbered from the clock
+        let restartedAt = clock.ms
+        model.playerStatus(.playing)
+        clock.ms += 15_000
+        clock.tick()
+        try await until { reports("c-bi-1").count == before + 1 }
+        #expect(json(reports("c-bi-1").last)
+                == ["seq": restartedAt + 1, "position_ms": 800_000, "played_ms_delta": 15_000] as NSDictionary)
+    }
+
+    @Test func theClassEndingOnTheTVStopsItAndShowsTheEndScreen() async throws {
+        let cast = FixtureCast()
+        let (model, _, _) = try await makePlayer("c-strength-1", cast: cast)
+        model.playOnTv()
+        cast.connect("Living room")
+        try await until { model.watching == .tv }
+        cast.send(.finished)
+        try await until { model.screen == .end }
+        #expect(cast.stops == 1)
+        #expect(model.resumeMs == 0)
+    }
+
+    // MARK: Stale answers
+
+    @Test func closingWhileTheClassIsGrantedPlaysNothing() async throws {
+        let (model, _, _) = try await makePlayer("c-bi-1")
+        FixtureAPI.hold("/api/play/c-bi-1")
+        let play = Task { await model.play() }
+        try await until { grants("c-bi-1").count == 1 }
+        model.close()
+        FixtureAPI.release("/api/play/c-bi-1")
+        await play.value
+        #expect(model.video.player == nil)
+        #expect(model.watching == .none)
+        #expect(model.screen == .before)
+    }
+
+    @Test func closingWhileTheTVLoadsLeavesNothingPlayingHere() async throws {
+        let cast = FixtureCast()
+        cast.connect("Living room")
+        let (model, _, _) = try await makePlayer("c-bi-1", cast: cast)
+        await model.play()
+        model.playerStatus(.playing)
+        cast.holdLoads = true
+        model.playOnTv()
+        try await until { cast.loads.count == 1 }
+        model.close()
+        cast.finishLoad()
+        try await until { model.watching == .tv }
+        // The class is on the TV; the member stays on the class page and nothing plays here
+        #expect(model.screen == .before)
+        #expect(model.video.player?.rate == 0)
+    }
+}

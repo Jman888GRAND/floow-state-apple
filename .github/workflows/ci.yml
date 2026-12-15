@@ -51,6 +51,7 @@ jobs:
             -scheme FloowPhone \
             -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' \
             -resultBundlePath build/FloowPhone.xcresult \
+            CAST_APP_ID=F00DCAFE \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/xcodebuild.log
       - name: Export screenshots
         if: always()

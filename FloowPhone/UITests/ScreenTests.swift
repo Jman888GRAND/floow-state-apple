@@ -141,6 +141,74 @@ final class ScreenTests: XCTestCase {
         try check(app, "10 Delete account")
     }
 
+    /// The player and the end screen show nothing that counts the member's practice.
+    @MainActor
+    private func checkNoMetrics(_ app: XCUIApplication, _ name: String) throws {
+        for text in try texts(app.snapshot()) {
+            let lower = text.lowercased()
+            for word in ["streak", "minutes", "practised for", "in a row"] where lower.contains(word) {
+                XCTFail("\(name): \"\(text)\" has \"\(word)\"")
+            }
+        }
+    }
+
+    // The stand-in TV ("Living room") plays a class 30 times as fast, so a short class reaches its end.
+    @MainActor
+    func testPlayerScreens() throws {
+        continueAfterFailure = false
+        let app = launch("member")
+        try signIn(app, "member@example.com", screenshots: false)
+
+        app.buttons["Play Morning flow"].tap()
+        XCTAssertTrue(app.staticTexts["Resume from 12:34"].waitForExistence(timeout: 5))
+        app.buttons["Play"].tap()
+        XCTAssertTrue(element(app, "player-room").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Close the class"].exists)
+        XCTAssertTrue(app.buttons["Play on TV"].exists)
+        try check(app, "13 Player")
+        try checkNoMetrics(app, "13 Player")
+
+        app.buttons["Close the class"].tap()
+        XCTAssertTrue(element(app, "class-page").waitForExistence(timeout: 5))
+        app.buttons["Play on TV"].tap()
+        XCTAssertTrue(app.buttons["Stop playing on TV"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Playing on Living room"].exists)
+        try check(app, "14 TV room")
+        try checkNoMetrics(app, "14 TV room")
+        app.buttons["Stop playing on TV"].tap()
+        XCTAssertTrue(element(app, "class-page").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Resume from'")).firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["Resume from 12:34"].exists)
+        try check(app, "15 Class after the TV")
+
+        // Back to Today, so Done for today lands on it
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(element(app, "today").waitForExistence(timeout: 5))
+        app.tabBars.buttons["Classes"].tap()
+        XCTAssertTrue(app.buttons["Class type"].waitForExistence(timeout: 5))
+        app.buttons["Class type"].tap()
+        XCTAssertTrue(app.buttons["Breathwork"].waitForExistence(timeout: 5))
+        app.buttons["Breathwork"].tap()
+        app.buttons["Show classes"].tap()
+        let arrive = element(app, "class.c-breath-1")
+        XCTAssertTrue(arrive.waitForExistence(timeout: 5))
+        arrive.tap()
+        XCTAssertTrue(app.buttons["Play on TV"].waitForExistence(timeout: 5))
+        app.buttons["Play on TV"].tap()
+
+        XCTAssertTrue(app.staticTexts["Thank you for practising today."].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["Next time"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Morning flow"].exists)
+        XCTAssertTrue(app.buttons["Done for today"].exists)
+        // No autoplay and no way to play another from here
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'play'")).firstMatch.exists)
+        try check(app, "16 End screen")
+        try checkNoMetrics(app, "16 End screen")
+
+        app.buttons["Done for today"].tap()
+        XCTAssertTrue(element(app, "today").waitForExistence(timeout: 5))
+    }
+
     @MainActor
     func testDemoAccountGetsPlainLines() throws {
         continueAfterFailure = false
