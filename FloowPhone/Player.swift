@@ -58,7 +58,7 @@ final class PlayerModel {
     }
 
     /// The member's saved place, read once: a finished class starts again.
-    func restore(_ progress: Progress) {
+    func restore(_ progress: FloowKit.Progress) {
         guard !restored else { return }
         restored = true
         if let at = progress.positionMs, !progress.finished { resumeMs = at }
