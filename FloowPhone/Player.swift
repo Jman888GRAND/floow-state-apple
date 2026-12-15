@@ -223,8 +223,9 @@ final class PlayerModel {
             watching = .none
         }
         video.player?.pause()
-        error = nil
-        screen = .before
+        // Only real changes: a write, even of the same value, redraws the page, and leaving the page also closes
+        if error != nil { error = nil }
+        if screen != .before { screen = .before }
     }
 
     /// The quiet end screen. Nothing plays on: the next play is a new grant.
