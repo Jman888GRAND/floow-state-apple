@@ -12,6 +12,11 @@ struct FloowPhoneApp: App {
         WindowGroup {
             RootView()
                 .environment(session)
+                #if DEBUG
+                .overlay(alignment: .topLeading) {
+                    if ProcessInfo.processInfo.environment["FLOOW_FIXTURES"] != nil { KeyboardProbe() }
+                }
+                #endif
         }
     }
 }

@@ -2,6 +2,8 @@
 import AVFoundation
 import FloowKit
 import Foundation
+import SwiftUI
+import UIKit
 
 /// A stand-in for the API, for the unit tests and the UI tests (which launch the app with FLOOW_FIXTURES set to a
 /// scenario). Its answers are synthetic, in the shapes of Schema/api-schema.json. It records every request, and
@@ -42,6 +44,8 @@ final class FixtureAPI: URLProtocol {
         var revoked: Set<String> = []
         var noncesIssued = 0
         var appleConfigured = true
+        var appleOutage = false
+        var email = "member@example.com"
     }
 
     private static let state = State()
@@ -65,6 +69,8 @@ final class FixtureAPI: URLProtocol {
             state.revoked = []
             state.noncesIssued = 0
             state.appleConfigured = true
+            state.appleOutage = false
+            state.email = "member@example.com"
         }
     }
 
@@ -95,6 +101,16 @@ final class FixtureAPI: URLProtocol {
     /// Calls to `path` are answered again.
     static func online(_ path: String) {
         state.lock.withLock { _ = state.offline.remove(path) }
+    }
+
+    /// The nonce route answers 503 maintenance until called again with false.
+    static func appleOutage(_ on: Bool) {
+        state.lock.withLock { state.appleOutage = on }
+    }
+
+    /// The member account's email address.
+    static func email(_ address: String) {
+        state.lock.withLock { state.email = address }
     }
 
     /// Sign in with Apple answers 503 not_configured, as the API does before it has Apple's keys.
@@ -173,15 +189,16 @@ final class FixtureAPI: URLProtocol {
         case ("POST", "/api/auth/code/verify"):
             let code = request.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["code"] as? String
             if code == "000000" { return (400, #"{"error":"code_invalid"}"#) }
-            return (200, #"{"token":"tok-\#(s.scenario.rawValue)","member":\#(me(s.scenario))}"#)
+            return (200, #"{"token":"tok-\#(s.scenario.rawValue)","member":\#(me(s.scenario, email: s.email))}"#)
         case ("POST", "/api/auth/apple/nonce"):
             if !s.appleConfigured { return (503, #"{"error":"not_configured"}"#) }
+            if s.appleOutage { return (503, #"{"error":"maintenance"}"#) }
             // A new nonce each time: the first is `appleNonce`
             s.noncesIssued += 1
             let nonce = s.noncesIssued == 1 ? appleNonce : "\(appleNonce)-\(s.noncesIssued)"
             return (200, #"{"nonce":"\#(nonce)","expires_at":\#(Int(Date().timeIntervalSince1970 * 1000) + s.nonceLifeMs)}"#)
         case ("POST", "/api/auth/apple/native"):
-            return (200, #"{"token":"tok-apple","member":\#(me(s.scenario)),"created":false}"#)
+            return (200, #"{"token":"tok-apple","member":\#(me(s.scenario, email: s.email)),"created":false}"#)
         case ("POST", "/api/auth/sign-out"):
             return (200, #"{"signed_out":true}"#)
         case ("POST", "/api/auth/step-up/request"):
@@ -190,7 +207,7 @@ final class FixtureAPI: URLProtocol {
             s.steppedUp = true
             return (200, #"{"step_up_until":1797000600000}"#)
         case ("GET", "/api/me"):
-            return (200, me(s.scenario))
+            return (200, me(s.scenario, email: s.email))
         case ("GET", "/api/today"):
             return (200, #"{"class":\#(summary(classes[0]))}"#)
         case ("GET", "/api/classes"):
@@ -248,10 +265,10 @@ final class FixtureAPI: URLProtocol {
         }
     }
 
-    private static func me(_ scenario: Scenario) -> String {
+    private static func me(_ scenario: Scenario, email: String) -> String {
         switch scenario {
         case .member:
-            return #"{"id":"m-member","email":"member@example.com","email_verified":true,"apple_linked":false,"status":"active","is_demo":false,"access":true,"subscription":{"status":"active","plan":"yearly","currency":"AUD","amount":38000,"paid_through":\#(paidThrough),"trial_ends_at":null,"grace_until":null,"pause_starts_at":null,"pause_resumes_at":null,"pending_plan":null,"pending_plan_from":null,"lines":["A$380 a year, renews on 14 January."]}}"#
+            return #"{"id":"m-member","email":"\#(email)","email_verified":true,"apple_linked":false,"status":"active","is_demo":false,"access":true,"subscription":{"status":"active","plan":"yearly","currency":"AUD","amount":38000,"paid_through":\#(paidThrough),"trial_ends_at":null,"grace_until":null,"pause_starts_at":null,"pause_resumes_at":null,"pending_plan":null,"pending_plan_from":null,"lines":["A$380 a year, renews on 14 January."]}}"#
         case .demo:
             return #"{"id":"m-demo","email":"demo@example.com","email_verified":true,"apple_linked":false,"status":"active","is_demo":true,"access":true,"subscription":{"status":"comp","plan":null,"currency":null,"amount":null,"paid_through":null,"trial_ends_at":null,"grace_until":null,"pause_starts_at":null,"pause_resumes_at":null,"pending_plan":null,"pending_plan_from":null,"lines":["Complimentary membership."]}}"#
         case .visitor:
@@ -425,6 +442,24 @@ final class FixtureCast: CastLink {
         device = nil
         media = nil
         onEvent?(.disconnected)
+    }
+}
+
+/// The keyboard's top edge as the system tells the app, predictive bar included, for the UI tests to measure against.
+struct KeyboardProbe: View {
+    @State private var top: CGFloat?
+
+    var body: some View {
+        Color.black.opacity(0.01)
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityLabel("Keyboard top")
+            .accessibilityIdentifier("keyboard-top")
+            .accessibilityValue(top.map { "\(Double($0))" } ?? "")
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) {
+                top = ($0.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.minY
+            }
     }
 }
 

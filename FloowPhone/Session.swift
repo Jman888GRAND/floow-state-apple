@@ -48,6 +48,7 @@ final class Session {
             let session = fixture(scenario, cast: FixtureCast(plays: true))
             // A path that fails as if the phone had no connection
             if let path = environment["FLOOW_OFFLINE"] { FixtureAPI.offline(path) }
+            if let address = environment["FLOOW_EMAIL"] { FixtureAPI.email(address) }
             return session
         }
         #endif

@@ -160,6 +160,21 @@ struct PhoneTests {
         #expect(model.appleNextFetch == .seconds(5))
     }
 
+    @Test func appleSignInRetriesAfterTheAPIWasBrieflyUnavailable() async {
+        let session = Session.fixture(.member)
+        FixtureAPI.appleOutage(true)
+        let model = SignInModel()
+        await model.prepareApple(session)
+        #expect(model.appleRetry)
+        #expect(model.appleNextFetch == .seconds(5))
+
+        FixtureAPI.appleOutage(false)
+        await model.prepareApple(session)
+        #expect(model.appleNonce == FixtureAPI.appleNonce)
+        #expect(model.appleError == nil)
+        #expect(!model.appleRetry)
+    }
+
     @Test func appleSignInNotConfiguredStopsAndOffersNoRetry() async {
         let session = Session.fixture(.member)
         FixtureAPI.appleNotConfigured()
@@ -422,7 +437,7 @@ struct PhoneTests {
         #expect(model.canDelete)
     }
 
-    @Test func deletingStillWorksWhenThePaidTimeCannotLoad() async throws {
+    @Test func deletingWaitsUntilThePaidTimeHasLoaded() async throws {
         let session = Session.fixture(.member, token: "tok")
         let account = AccountModel()
         await account.load(session)
@@ -431,10 +446,16 @@ struct PhoneTests {
         let model = DeleteAccountModel()
         #expect(!model.canDelete)
         await model.preview(session)
-        #expect(model.previewLines == ["We could not check whether you have paid time left. Deleting ends any paid time at once."])
-        #expect(model.canDelete)
+        #expect(model.previewLines == ["We could not check whether you have paid time left. Try again."])
+        #expect(model.previewFailed)
+        #expect(!model.canDelete)
 
         FixtureAPI.online("/api/account/delete")
+        await model.preview(session)
+        #expect(model.previewLines == ["Your membership is paid until 14 January.",
+                                       "Cancel instead and keep watching until 14 January"])
+        #expect(!model.previewFailed)
+        #expect(model.canDelete)
         await model.delete(session, me: me)
         #expect(session.deleted)
     }

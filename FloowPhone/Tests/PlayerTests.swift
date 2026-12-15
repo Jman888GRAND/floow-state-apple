@@ -655,6 +655,41 @@ extension PhoneTests {
         #expect(model.screen == .room)
     }
 
+    @Test func aClassEndFromTheClassBeforeIsNotTakenForTheNewLoad() {
+        // The new load completed; the receiver's last word on the class before it, in session 7, arrives late
+        #expect(CastReading.of(loaded: "play.b", bound: nil, idle: .finished, content: nil, session: 7) == .ignore)
+        #expect(CastReading.of(loaded: "play.b", bound: nil, idle: .other, content: nil, session: 7) == .ignore)
+        // The new class playing binds it to its own session
+        #expect(CastReading.of(loaded: "play.b", bound: nil, idle: nil, content: "play.b", session: 8) == .playing(session: 8))
+        // Once bound, only that session's end counts
+        #expect(CastReading.of(loaded: "play.b", bound: 8, idle: .finished, content: nil, session: 7) == .ignore)
+        #expect(CastReading.of(loaded: "play.b", bound: 8, idle: .finished, content: "play.b", session: 8) == .finished)
+        #expect(CastReading.of(loaded: "play.b", bound: 8, idle: .error, content: "play.b", session: 8) == .stopped(failed: true))
+        // Another sender's class in a new session
+        #expect(CastReading.of(loaded: "play.b", bound: 8, idle: nil, content: "play.x", session: 9) == .stopped(failed: false))
+    }
+
+    @Test func stopEndsOnlyTheMediaSessionOurClassIsBoundTo() {
+        #expect(!CastReading.isOurs(loaded: "play.b", bound: nil, session: 7))
+        #expect(!CastReading.isOurs(loaded: "play.b", bound: 8, session: 9))
+        #expect(!CastReading.isOurs(loaded: nil, bound: nil, session: 8))
+        #expect(CastReading.isOurs(loaded: "play.b", bound: 8, session: 8))
+    }
+
+    @Test func aPageThatLosesTheTVKeepsWhereItsClassHadGotTo() async throws {
+        let cast = FixtureCast()
+        let (first, _, session) = try await makePlayer("c-bi-1", cast: cast)
+        first.playOnTv()
+        cast.connect("Living room")
+        try await until { first.watching == .tv }
+        cast.position = 1_504_000
+        let second = PlayerModel(classId: "c-strength-1", session: session)
+        second.title = "Long strength"
+        second.playOnTv()
+        #expect(first.watching == .none)
+        #expect(first.resumeMs == 1_504_000)
+    }
+
     @Test func muxDataIsOff() {
         #expect(Bundle.main.object(forInfoDictionaryKey: "FloowMuxEnvKey") == nil)
     }

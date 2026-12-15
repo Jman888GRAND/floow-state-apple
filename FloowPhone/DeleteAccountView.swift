@@ -10,6 +10,8 @@ final class DeleteAccountModel {
     private(set) var previewLines: [String] = []
     /// Once the paid time has been shown, or could not load
     private(set) var canDelete = false
+    /// The paid time could not be checked
+    private(set) var previewFailed = false
 
     /// The API's delete screen data: changes nothing and needs no step-up.
     func preview(_ session: Session) async {

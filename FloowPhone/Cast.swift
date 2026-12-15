@@ -49,6 +49,37 @@ protocol CastLink: AnyObject {
 
 struct CastFailed: Error {}
 
+/// What a receiver media status means for our load, apart from the SDK so the tests can check it.
+enum CastReading: Equatable {
+    enum Idle { case none, finished, error, other }
+
+    case ignore
+    /// Our class plays in this media session
+    case playing(session: Int)
+    case finished
+    case stopped(failed: Bool)
+
+    /// `loaded` is our play ID once its load completed; `bound` the media session it plays in, once seen.
+    static func of(loaded: String?, bound: Int?, idle: Idle?, content: String?, session: Int) -> CastReading {
+        guard let loaded else { return .ignore }
+        if let idle {
+            guard bound == nil || bound == session else { return .ignore }
+            switch idle {
+            case .none: return .ignore
+            case .finished: return .finished
+            case .error: return .stopped(failed: true)
+            case .other: return .stopped(failed: false)
+            }
+        }
+        return content == loaded ? .playing(session: session) : .stopped(failed: false)
+    }
+
+    /// Whether the receiver's current media is our class, so Stop may end it
+    static func isOurs(loaded: String?, bound: Int?, session: Int?) -> Bool {
+        true
+    }
+}
+
 @MainActor
 final class GoogleCast: NSObject, CastLink {
     var onEvent: (@MainActor (CastEvent) -> Void)?
@@ -117,6 +148,12 @@ final class GoogleCast: NSObject, CastLink {
     }
 
     func stop() {
+        let status = context.sessionManager.currentCastSession?.remoteMediaClient?.mediaStatus
+        // Only our class: the TV may have moved on to another sender's
+        guard CastReading.isOurs(loaded: loadedID, bound: mediaSession, session: status?.mediaSessionID) else {
+            detach()
+            return
+        }
         context.sessionManager.endSessionAndStopCasting(true)
     }
 
@@ -170,29 +207,35 @@ extension GoogleCast: @preconcurrency GCKSessionManagerListener {
 
 extension GoogleCast: @preconcurrency GCKRemoteMediaClientListener {
     func remoteMediaClient(_ client: GCKRemoteMediaClient, didUpdate mediaStatus: GCKMediaStatus?) {
-        guard let loadedID, let status = mediaStatus else { return }
-        if status.playerState == .idle {
-            // Only the end of our own media session, once known: an earlier load ending late is not ours
-            guard mediaSession == nil || mediaSession == status.mediaSessionID else { return }
-            switch status.idleReason {
-            case .none:
-                return
-            case .finished:
-                onEvent?(.finished)
-            default:
-                onEvent?(.stopped(failed: status.idleReason == .error))
-            }
-            self.loadedID = nil
-            mediaSession = nil
-        } else if status.mediaInformation?.contentID != loadedID {
-            // Another sender loaded something else
-            self.loadedID = nil
-            mediaSession = nil
-            onEvent?(.stopped(failed: false))
-        } else {
-            mediaSession = status.mediaSessionID
+        guard let status = mediaStatus else { return }
+        switch reading(status) {
+        case .ignore:
+            return
+        case .playing(let session):
+            mediaSession = session
             onEvent?(.position(Int((client.approximateStreamPosition() * 1000).rounded())))
+        case .finished:
+            onEvent?(.finished)
+            loadedID = nil
+            mediaSession = nil
+        case .stopped(let failed):
+            // Ended on the TV, or another sender loaded something else
+            onEvent?(.stopped(failed: failed))
+            loadedID = nil
+            mediaSession = nil
         }
+    }
+
+    private func reading(_ status: GCKMediaStatus) -> CastReading {
+        let idle: CastReading.Idle? = switch (status.playerState, status.idleReason) {
+        case (.idle, .none): CastReading.Idle.none
+        case (.idle, .finished): .finished
+        case (.idle, .error): .error
+        case (.idle, _): .other
+        default: nil
+        }
+        return CastReading.of(loaded: loadedID, bound: mediaSession, idle: idle,
+                              content: status.mediaInformation?.contentID, session: status.mediaSessionID)
     }
 }
 

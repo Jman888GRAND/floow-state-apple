@@ -6,10 +6,12 @@ final class ScreenTests: XCTestCase {
     private static let banned = ["buy", "price", "$", "subscribe", "join", "sign up", "trial", "free", "charged", "http", "www."]
 
     @MainActor
-    private func launch(_ scenario: String, offline: String? = nil, arguments: [String] = []) -> XCUIApplication {
+    private func launch(_ scenario: String, offline: String? = nil, email: String? = nil,
+                        arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["FLOOW_FIXTURES"] = scenario
         if let offline { app.launchEnvironment["FLOOW_OFFLINE"] = offline }
+        if let email { app.launchEnvironment["FLOOW_EMAIL"] = email }
         app.launchArguments += arguments
         app.launch()
         return app
@@ -40,16 +42,21 @@ final class ScreenTests: XCTestCase {
         }
     }
 
-    /// The button sits at least 16pt above the on-screen keyboard.
+    /// The button sits at least 16pt above the on-screen keyboard, predictive bar included. XCUITest's keyboard element
+    /// leaves the bar out, so the top edge is also read from the system's own keyboard frame, which the app shows in a
+    /// probe (Fixtures.swift); the higher of the two counts.
     @MainActor
     private func assertAboveKeyboard(_ app: XCUIApplication, _ button: XCUIElement, _ name: String) {
         let keyboard = app.keyboards.firstMatch
+        let probe = element(app, "keyboard-top")
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "no keyboard")
+        XCTAssertTrue(probe.exists, "no keyboard probe")
         XCTAssertTrue(button.exists, name)
+        let top = { min(keyboard.frame.minY, (probe.value as? String).flatMap(Double.init).map { CGFloat($0) } ?? .infinity) }
         // The scroll to the button follows the keyboard up
-        let clear = NSPredicate { _, _ in keyboard.frame.minY - button.frame.maxY >= 16 }
+        let clear = NSPredicate { _, _ in top() - button.frame.maxY >= 16 }
         _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 3)
-        XCTAssertGreaterThanOrEqual(keyboard.frame.minY - button.frame.maxY, 16, "\(name) is less than 16pt above the keyboard")
+        XCTAssertGreaterThanOrEqual(top() - button.frame.maxY, 16, "\(name) is less than 16pt above the keyboard")
     }
 
     /// The button spans the screen inside its 16pt margins.
@@ -74,7 +81,10 @@ final class ScreenTests: XCTestCase {
 
         let code = app.textFields["Code"]
         XCTAssertTrue(code.waitForExistence(timeout: 5))
-        if screenshots { try check(app, "02 Sign in code") }
+        if screenshots {
+            assertFullWidth(app, app.buttons["Sign in"], "Sign in")
+            try check(app, "02 Sign in code")
+        }
         code.tap()
         code.typeText("123456")
         app.buttons["Sign in"].tap()
@@ -346,7 +356,9 @@ final class ScreenTests: XCTestCase {
     @MainActor
     func testLargeTextScreens() throws {
         continueAfterFailure = false
-        let app = launch("member", arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
+        let address = "florence.practice.member@example.com"
+        let app = launch("member", email: address,
+                         arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
         try signIn(app, "member@example.com", screenshots: false)
         // Large text makes the move from sign-in to Today slower: the tap waits until the button can take it
         let open = app.buttons["Play Morning flow"]
@@ -360,6 +372,10 @@ final class ScreenTests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.tabBars.buttons["Account"].tap()
         XCTAssertTrue(app.staticTexts["Your membership is active."].waitForExistence(timeout: 5))
+        // The address stays on one line: about the height of the one-line "This device" in a smaller size, not two lines
+        let email = app.staticTexts[address]
+        XCTAssertTrue(email.exists)
+        XCTAssertLessThan(email.frame.height, 1.8 * app.staticTexts["This device"].frame.height, "the address wraps")
         try check(app, "22 Account at accessibility XL")
     }
 }
