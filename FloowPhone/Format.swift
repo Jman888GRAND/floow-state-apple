@@ -23,6 +23,14 @@ enum Format {
         return "\(max(1, Int((Double(seconds) / 60).rounded()))) min"
     }
 
+    /// "12:34", or "1:02:03" past an hour
+    static func clock(_ ms: Int) -> String {
+        let s = max(0, ms / 1000)
+        let (h, m, r) = (s / 3600, s % 3600 / 60, s % 60)
+        let mmss = String(format: "%02d:%02d", m, r)
+        return h > 0 ? "\(h):\(mmss)" : mmss
+    }
+
     static func kit(_ kit: String?) -> String {
         kit ?? "No equipment"
     }

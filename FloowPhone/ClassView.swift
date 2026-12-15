@@ -4,6 +4,8 @@ import SwiftUI
 struct ClassView: View {
     let id: String
     @Environment(Session.self) private var session
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
     @State private var detail: ClassDetail?
     @State private var saved = false
     @State private var saving = false
@@ -11,14 +13,36 @@ struct ClassView: View {
     @State private var saveError: String?
     @State private var message = MessageModel()
     @State private var writing = false
+    @State private var player: PlayerModel?
 
+    // A ZStack, not a Group: a Group would hand onDisappear to the page, which goes when the player opens
     var body: some View {
-        ScrollViewReader { proxy in
-            page(proxy)
+        ZStack {
+            switch player?.screen {
+            case .room?:
+                if let player { PlayerRoom(model: player, canCast: session.cast != nil) }
+            case .end?:
+                EndScreen(next: player?.next) {
+                    player?.done()
+                    dismiss()
+                }
+            default:
+                ScrollViewReader { proxy in
+                    page(proxy)
+                }
+                .screen(detail?.title ?? "Class")
+                .refreshable { await load() }
+            }
         }
-        .screen(detail?.title ?? "Class")
-        .refreshable { await load() }
-        .task { await load() }
+        .toolbar((player?.screen ?? .before) == .before ? .automatic : .hidden, for: .navigationBar, .tabBar)
+        .task {
+            if player == nil { player = PlayerModel(classId: id, session: session) }
+            await load()
+        }
+        .onDisappear { player?.close() }
+        .onChange(of: phase) { _, now in
+            if now == .background { player?.background() }
+        }
     }
 
     private func page(_ proxy: ScrollViewProxy) -> some View {
@@ -34,18 +58,47 @@ struct ClassView: View {
                     if let description = detail.description {
                         Text(description).voiceText()
                     }
-                    Button { Task { await toggleSave() } } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: saved ? "bookmark.fill" : "bookmark").accessibilityHidden(true)
-                            Text(saved ? "Saved" : "Save")
+                    if let player {
+                        Button { Task { await player.play() } } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "play.fill").accessibilityHidden(true)
+                                Text("Play")
+                            }
+                            .frame(maxWidth: .infinity)
                         }
-                        .frame(maxWidth: .infinity)
+                        .buttonStyle(.primary)
+                        .disabled(player.busy)
                     }
-                    .buttonStyle(.secondary)
-                    .disabled(saving)
-                    .accessibilityAddTraits(saved ? .isSelected : [])
+                    HStack(spacing: 8) {
+                        if let player, session.cast != nil {
+                            Button { player.playOnTv() } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "tv").accessibilityHidden(true)
+                                    Text("Play on TV")
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.secondary)
+                            .disabled(player.busy)
+                        }
+                        Button { Task { await toggleSave() } } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: saved ? "bookmark.fill" : "bookmark").accessibilityHidden(true)
+                                Text(saved ? "Saved" : "Save")
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.secondary)
+                        .disabled(saving)
+                        .accessibilityAddTraits(saved ? .isSelected : [])
+                    }
+                    if let name = player?.tvName {
+                        Text("Playing on \(name)").bodyText()
+                    } else if let resume = player?.resumeMs, resume >= 1000 {
+                        Text("Resume from \(Format.clock(resume))").smallText()
+                    }
                 }
-                if let line = saveError ?? loadError {
+                if let line = player?.error ?? saveError ?? loadError {
                     Text(line).smallText()
                 }
                 if detail != nil {
@@ -105,9 +158,12 @@ struct ClassView: View {
         do {
             async let detail = session.api.classDetail(id: id)
             async let practice = session.api.practice()
-            let (loaded, mine) = try await (detail, practice)
+            async let progress = session.api.progress(classId: id)
+            let (loaded, mine, place) = try await (detail, practice, progress)
             self.detail = loaded
             saved = mine.saved.contains(id)
+            player?.title = loaded.title
+            player?.restore(place)
             loadError = nil
         } catch {
             loadError = session.line(for: error, ["class_unknown": "This class is no longer in the library."],

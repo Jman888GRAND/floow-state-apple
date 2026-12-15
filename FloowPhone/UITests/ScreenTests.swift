@@ -146,7 +146,7 @@ final class ScreenTests: XCTestCase {
     private func checkNoMetrics(_ app: XCUIApplication, _ name: String) throws {
         for text in try texts(app.snapshot()) {
             let lower = text.lowercased()
-            for word in ["streak", "minutes", "practised for", "in a row"] where lower.contains(word) {
+            for word in ["streak", "in a row", "practised for", "minutes practised", "total"] where lower.contains(word) {
                 XCTFail("\(name): \"\(text)\" has \"\(word)\"")
             }
         }

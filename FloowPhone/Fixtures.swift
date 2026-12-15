@@ -33,6 +33,7 @@ final class FixtureAPI: URLProtocol {
         var askStepUp = false
         var steppedUp = false
         var nonceLifeMs = 600_000
+        var held: [String: DispatchSemaphore] = [:]
     }
 
     private static let state = State()
@@ -50,7 +51,18 @@ final class FixtureAPI: URLProtocol {
             state.askStepUp = false
             state.steppedUp = false
             state.nonceLifeMs = 600_000
+            state.held.values.forEach { $0.signal() }
+            state.held = [:]
         }
+    }
+
+    /// Calls to `path` get no answer until `release(path)`.
+    static func hold(_ path: String) {
+        state.lock.withLock { state.held[path] = DispatchSemaphore(value: 0) }
+    }
+
+    static func release(_ path: String) {
+        state.lock.withLock { state.held.removeValue(forKey: path) }?.signal()
     }
 
     /// Calls to `path` fail as if the phone had no connection.
@@ -81,9 +93,13 @@ final class FixtureAPI: URLProtocol {
         let path = request.url?.path ?? ""
         let recorded = Request(method: method, path: path, client: request.value(forHTTPHeaderField: "X-Floow-Client"),
                                authorization: request.value(forHTTPHeaderField: "Authorization"), body: Self.body(of: request))
-        let answer: (Int, String)? = Self.state.lock.withLock {
+        let gate = Self.state.lock.withLock {
             Self.state.requests.append(recorded)
-            return Self.state.offline.contains(path) ? nil : Self.reply(recorded, Self.state)
+            return Self.state.held[path]
+        }
+        gate?.wait()
+        let answer: (Int, String)? = Self.state.lock.withLock {
+            Self.state.offline.contains(path) ? nil : Self.reply(recorded, Self.state)
         }
         guard let answer else {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
@@ -176,6 +192,16 @@ final class FixtureAPI: URLProtocol {
             let classId = request.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["class_id"] as? String
             if let classId, !classes.contains(where: { $0.id == classId }) { return (404, #"{"error":"class_unknown"}"#) }
             return (201, #"{"id":"msg-\#(s.requests.count)"}"#)
+        case ("GET", _) where path.hasPrefix("/api/progress/"):
+            return (200, progress[String(path.dropFirst("/api/progress/".count))] ?? #"{"position_ms":null,"finished":false}"#)
+        case ("POST", _) where path.hasPrefix("/api/play/"):
+            let id = String(path.dropFirst("/api/play/".count))
+            if s.scenario == .lapsed { return (403, #"{"error":"no_access"}"#) }
+            guard classes.contains(where: { $0.id == id }) else { return (404, #"{"error":"class_unknown"}"#) }
+            let expires = Int(Date().timeIntervalSince1970 * 1000) + 3_600_000
+            return (200, #"{"play_id":"play.\#(id)","playback_id":"pb.\#(id)","playback_token":"pt.\#(id)","report_credential":"rc.\#(id)","expires_at":\#(expires)}"#)
+        case ("POST", _) where path.hasPrefix("/api/plays/") && path.hasSuffix("/report"):
+            return (200, #"{"accepted":true}"#)
         default:
             return (404, #"{"error":"not_found"}"#)
         }
@@ -209,6 +235,12 @@ final class FixtureAPI: URLProtocol {
         Item(id: "c-strength-2", title: "Upper body hold", type: "strength", area: "Upper body", seconds: 1200, kit: "Heavier weights", published: 1_794_000_000_000),
         Item(id: "c-breath-1", title: "Arrive", type: "breathwork", area: nil, seconds: 420, kit: nil, published: 1_793_000_000_000),
         Item(id: "c-sound-1", title: "Bowl rest", type: "sound", area: nil, seconds: 600, kit: nil, published: 1_792_000_000_000),
+    ]
+
+    /// Morning flow was left part way; Long strength was played to its end.
+    private static let progress = [
+        "c-bi-1": #"{"position_ms":754000,"finished":false}"#,
+        "c-strength-1": #"{"position_ms":2700000,"finished":true}"#,
     ]
 
     /// The classes as the app decodes them.
@@ -260,11 +292,85 @@ final class MemoryTokenStore: TokenStore, @unchecked Sendable {
 }
 
 extension Session {
-    static func fixture(_ scenario: FixtureAPI.Scenario, token: String? = nil) -> Session {
+    static func fixture(_ scenario: FixtureAPI.Scenario, token: String? = nil, cast: (any CastLink)? = nil) -> Session {
         FixtureAPI.reset(scenario)
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixtureAPI.self]
-        return Session(tokens: MemoryTokenStore(token), urlSession: URLSession(configuration: config))
+        return Session(tokens: MemoryTokenStore(token), urlSession: URLSession(configuration: config), cast: cast)
+    }
+}
+
+/// A stand-in Chromecast. It records what the player asks of it; the tests connect it and script its loads. With
+/// `plays`, it is the UI tests' TV: the picker chooses "Living room" at once, and a loaded class plays 30 times as
+/// fast to its end.
+@MainActor
+final class FixtureCast: CastLink {
+    private(set) var device: String?
+    var onEvent: (@MainActor (CastEvent) -> Void)?
+    private(set) var chosen = 0
+    private(set) var loads: [CastLoad] = []
+    private(set) var stops = 0
+    private(set) var disconnects = 0
+    var loadError: (any Error)?
+    /// Each load waits for `finishLoad()`
+    var holdLoads = false
+    private var pending: CheckedContinuation<Void, Never>?
+    private let plays: Bool
+    private var playing: Task<Void, Never>?
+
+    init(plays: Bool = false) {
+        self.plays = plays
+    }
+
+    func choose() {
+        chosen += 1
+        if plays { connect("Living room") }
+    }
+
+    func connect(_ name: String) {
+        device = name
+        onEvent?(.connected)
+    }
+
+    func send(_ event: CastEvent) {
+        onEvent?(event)
+    }
+
+    func load(_ request: CastLoad) async throws {
+        loads.append(request)
+        if holdLoads { await withCheckedContinuation { pending = $0 } }
+        if let loadError { throw loadError }
+        guard plays else { return }
+        let endMs = (FixtureAPI.classes.first { "play.\($0.id)" == request.contentID }?.seconds ?? 0) * 1000
+        playing = Task { [weak self] in
+            var at = request.startMs
+            while (try? await Task.sleep(for: .seconds(1))) != nil {
+                at += 30_000
+                self?.send(at >= endMs ? .finished : .position(at))
+                if at >= endMs { return }
+            }
+        }
+    }
+
+    func finishLoad() {
+        pending?.resume()
+        pending = nil
+    }
+
+    func stop() {
+        stops += 1
+        end()
+    }
+
+    func disconnect() {
+        disconnects += 1
+        end()
+    }
+
+    private func end() {
+        playing?.cancel()
+        device = nil
+        onEvent?(.disconnected)
     }
 }
 #endif

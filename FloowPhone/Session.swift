@@ -17,26 +17,30 @@ final class Session {
     let tokens: any TokenStore
     let apple: AppleAuthorizer
     let stepUp: StepUp
+    /// Chromecast, when the build has our receiver's app ID
+    let cast: (any CastLink)?
     var signedIn: Bool
     var place = Place.today
     /// The account was just deleted: the app says so instead of showing sign-in.
     var deleted = false
 
-    init(tokens: any TokenStore, urlSession: URLSession = .shared) {
+    init(tokens: any TokenStore, urlSession: URLSession = .shared, cast: (any CastLink)? = nil) {
         self.tokens = tokens
         api = APIClient(client: .ios, tokens: tokens, session: urlSession)
         apple = AppleAuthorizer()
         stepUp = StepUp()
+        self.cast = cast
         signedIn = tokens.read() != nil
     }
 
     static func live() -> Session {
         #if DEBUG
         if let scenario = ProcessInfo.processInfo.environment["FLOOW_FIXTURES"].flatMap(FixtureAPI.Scenario.init(rawValue:)) {
-            return fixture(scenario)
+            return fixture(scenario, cast: FixtureCast(plays: true))
         }
         #endif
-        return Session(tokens: KeychainTokenStore())
+        let appID = Bundle.main.object(forInfoDictionaryKey: "FloowCastAppID") as? String ?? ""
+        return Session(tokens: KeychainTokenStore(), cast: GoogleCast.make(appID: appID))
     }
 
     func didSignIn() {

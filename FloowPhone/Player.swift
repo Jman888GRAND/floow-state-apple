@@ -1,0 +1,370 @@
+import AVFoundation
+import AVKit
+import Combine
+import FloowKit
+import Foundation
+@preconcurrency import MuxCore
+@preconcurrency import MuxPlayerSwift
+import Observation
+
+/// One class's playback, here or on a TV, as the website's class page has it (class.astro). Every start reads one
+/// resume position, and one playback intent has a token per attempt, so an answer for an attempt since overtaken does
+/// nothing.
+@MainActor @Observable
+final class PlayerModel {
+    enum Screen { case before, room, end }
+    enum Watching { case none, local, tv }
+    typealias Schedule = (Duration, @escaping @MainActor @Sendable () -> Void) -> @MainActor () -> Void
+
+    let classId: String
+    var title = ""
+    private(set) var screen = Screen.before
+    /// Here (also when AirPlay shows this player on a TV) or on a Chromecast
+    private(set) var watching = Watching.none
+    /// Where Play, here or on a TV, carries on from. Saved progress, playback here, the TV's updates and a stop on the
+    /// TV write it; the end of the class resets it.
+    private(set) var resumeMs = 0
+    /// Where the player goes once its stream is ready
+    private(set) var startAt: Int?
+    private(set) var busy = false
+    private(set) var error: String?
+    private(set) var tvName: String?
+    private(set) var next: ClassSummary?
+    let video: AVPlayerViewController
+
+    private let session: Session
+    private let now: @MainActor () -> Int
+    private let schedule: Schedule
+    @ObservationIgnored private var token = 0
+    @ObservationIgnored private var choosing: Int?
+    /// Counts Cast session changes: a load is only followed while the session it was sent on lasts
+    @ObservationIgnored private var castLink = 0
+    @ObservationIgnored private var grant: PlayGrant?
+    @ObservationIgnored private var reporter: PlayReporter?
+    @ObservationIgnored private var restartReporter = false
+    @ObservationIgnored private var restored = false
+    @ObservationIgnored private var watchers: Set<AnyCancellable> = []
+
+    private static let muxKey = Bundle.main.object(forInfoDictionaryKey: "FloowMuxEnvKey") as? String ?? ""
+
+    init(classId: String, session: Session,
+         now: @escaping @MainActor () -> Int = { Int(Date().timeIntervalSince1970 * 1000) },
+         schedule: @escaping Schedule = PlayReporter.every) {
+        self.classId = classId
+        self.session = session
+        self.now = now
+        self.schedule = schedule
+        video = AVPlayerViewController()
+    }
+
+    /// The member's saved place, read once: a finished class starts again.
+    func restore(_ progress: Progress) {
+        guard !restored else { return }
+        restored = true
+        if let at = progress.positionMs, !progress.finished { resumeMs = at }
+    }
+
+    private func attempt() -> Int {
+        token += 1
+        return token
+    }
+
+    private func live(_ attempt: Int) -> Bool {
+        attempt == token
+    }
+
+    // MARK: Here
+
+    func play() async {
+        // The class is on a Chromecast: back to that room, not a second copy here
+        if watching == .tv {
+            screen = .room
+            return
+        }
+        error = nil
+        if grant != nil && video.player?.currentItem != nil {
+            _ = attempt()
+            watching = .local
+            screen = .room
+            begin()
+            return
+        }
+        guard !busy else { return }
+        let current = attempt()
+        busy = true
+        defer { busy = false }
+        do {
+            let granted = try await session.api.play(classId: classId)
+            guard live(current) else { return }
+            load(granted)
+            watching = .local
+            screen = .room
+            begin()
+        } catch {
+            if live(current) { self.error = line(for: error) }
+        }
+    }
+
+    private func load(_ granted: PlayGrant) {
+        grant = granted
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        let options = PlaybackOptions(playbackToken: granted.playbackToken)
+        if Self.muxKey.isEmpty {
+            video.player = AVPlayer(playerItem: AVPlayerItem(playbackID: granted.playbackId, playbackOptions: options))
+        } else {
+            video.prepare(playbackID: granted.playbackId, playbackOptions: options, monitoringOptions: monitoring(granted.playId))
+        }
+        guard let player = video.player, let item = player.currentItem else { return }
+        watchers = []
+        player.publisher(for: \.timeControlStatus).dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.playerStatus($0) }.store(in: &watchers)
+        item.publisher(for: \.status).receive(on: DispatchQueue.main)
+            .sink { [weak self] in if $0 == .readyToPlay { self?.ready() } }.store(in: &watchers)
+        NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                Task { await self.ended() }
+            }.store(in: &watchers)
+        reporter?.stop()
+        reporter = makeReporter(granted, firstSeq: 0)
+        restartReporter = false
+    }
+
+    // Mux Data's custom_1 is the play ID: the hourly reconcile matches views to plays by it
+    private func monitoring(_ playId: String) -> MonitoringOptions {
+        let player = MUXSDKCustomerPlayerData()
+        player.environmentKey = Self.muxKey
+        let custom = MUXSDKCustomData()
+        custom.customData1 = playId
+        let data = MUXSDKCustomerData()
+        data.customerPlayerData = player
+        data.customData = custom
+        return MonitoringOptions(customerData: data, playerName: "floow state iPhone")
+    }
+
+    private func makeReporter(_ granted: PlayGrant, firstSeq: Int) -> PlayReporter {
+        let api = session.api
+        return PlayReporter(firstSeq: firstSeq, position: { [weak self] in self?.localMs ?? 0 },
+                            send: { _ = try await api.reportPlay(playId: granted.playId, credential: granted.reportCredential, $0) },
+                            now: now, schedule: schedule)
+    }
+
+    /// Plays from the resume position, once the stream is ready.
+    private func begin() {
+        guard let player = video.player else { return }
+        guard player.currentItem?.status == .readyToPlay else {
+            startAt = resumeMs
+            return
+        }
+        startAt = nil
+        seek(player, to: resumeMs)
+        player.play()
+    }
+
+    private func ready() {
+        guard let at = startAt, watching == .local, let player = video.player else { return }
+        startAt = nil
+        seek(player, to: at)
+        player.play()
+    }
+
+    private func seek(_ player: AVPlayer, to ms: Int) {
+        if abs(localMs - ms) >= 1000 {
+            player.seek(to: CMTime(value: CMTimeValue(ms), timescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+    }
+
+    private var localMs: Int {
+        if let startAt { return startAt }
+        let seconds = video.player?.currentTime().seconds ?? 0
+        return seconds.isFinite ? Int((seconds * 1000).rounded()) : 0
+    }
+
+    /// The player's own events drive the reporter. It starts again only from a playing event while the class is
+    /// meant to play here.
+    func playerStatus(_ status: AVPlayer.TimeControlStatus) {
+        switch status {
+        case .playing:
+            guard watching == .local, let grant else { return }
+            if reporter == nil && restartReporter {
+                // Numbered from the clock, above anything the TV's receiver sent for this play
+                reporter = makeReporter(grant, firstSeq: now())
+                restartReporter = false
+            }
+            reporter?.playing()
+        case .waitingToPlayAtSpecifiedRate:
+            reporter?.waiting()
+        case .paused:
+            reporter?.paused()
+        @unknown default:
+            break
+        }
+    }
+
+    func ended() async {
+        guard watching == .local else { return }
+        reporter?.ended()
+        reporter = nil
+        await finish()
+    }
+
+    func background() {
+        reporter?.enteredBackground()
+    }
+
+    /// The one way from the player back to the class page. Nothing pending carries on and the player here pauses; a
+    /// class on a Chromecast carries on there.
+    func close() {
+        _ = attempt()
+        choosing = nil
+        if watching == .local {
+            resumeMs = localMs
+            watching = .none
+        }
+        video.player?.pause()
+        error = nil
+        screen = .before
+    }
+
+    /// The quiet end screen. Nothing plays on: the next play is a new grant.
+    private func finish() async {
+        _ = attempt()
+        watching = .none
+        resumeMs = 0
+        startAt = nil
+        grant = nil
+        video.player?.replaceCurrentItem(with: nil)
+        next = nil
+        screen = .end
+        // The end screen stands without the next class if it cannot load
+        if let today = try? await session.api.today().class, today.id != classId { next = today }
+    }
+
+    func done() {
+        screen = .before
+        session.place = .today
+    }
+
+    // MARK: On a Chromecast
+
+    /// The picker opens first; the class is granted and loaded only once a TV connects.
+    func playOnTv() {
+        guard let cast = session.cast, !busy else { return }
+        error = nil
+        cast.onEvent = { [weak self] in self?.castEvent($0) }
+        if watching == .tv {
+            screen = .room
+            return
+        }
+        let current = attempt()
+        if cast.device != nil {
+            Task { await castClass(current) }
+            return
+        }
+        choosing = current
+        cast.choose()
+    }
+
+    private func castEvent(_ event: CastEvent) {
+        switch event {
+        case .connected:
+            castLink += 1
+            guard let chosen = choosing, live(chosen) else { return }
+            choosing = nil
+            Task { await castClass(chosen) }
+        case .disconnected:
+            castLink += 1
+            choosing = nil
+            _ = attempt()
+            endTv()
+        case .position(let ms):
+            if watching == .tv { resumeMs = ms }
+        case .finished:
+            guard watching == .tv else { return }
+            endTv(finished: true)
+            session.cast?.stop()
+        case .stopped(let failed):
+            guard watching == .tv else { return }
+            endTv()
+            session.cast?.disconnect()
+            if failed { error = "The TV stopped playing the class because of an error. Try again." }
+        }
+    }
+
+    private func castClass(_ attempt: Int) async {
+        guard let cast = session.cast else { return }
+        let link = castLink
+        busy = true
+        defer { busy = false }
+        do {
+            let granted: PlayGrant
+            // The grant from here, unless its playback token runs out within a minute
+            if let grant, grant.expiresAt > now() + 60_000 {
+                granted = grant
+            } else {
+                granted = try await session.api.play(classId: classId, PlayRequest(casting: .chromecast))
+            }
+            guard live(attempt), link == castLink else { return }
+            if watching == .local {
+                resumeMs = localMs
+                hold()
+                video.player?.pause()
+            }
+            try await cast.load(CastLoad(
+                contentID: granted.playId, title: title, startMs: resumeMs, autoplay: true,
+                customData: ["play_id": granted.playId, "report_credential": granted.reportCredential,
+                             "playback_id": granted.playbackId, "playback_token": granted.playbackToken]))
+            // Loaded: the class is on the TV even if the member closed the player meanwhile
+            guard link == castLink else { return }
+            hold()
+            video.player?.pause()
+            watching = .tv
+            tvName = cast.device
+            if live(attempt) { screen = .room }
+        } catch {
+            guard live(attempt), link == castLink else { return }
+            // Back to the class page with Resume; the TV is let go, not stopped
+            cast.disconnect()
+            watching = .none
+            screen = .before
+            self.error = line(for: error)
+        }
+    }
+
+    /// The TV's receiver reports while it plays the class: this reporter first reports the time played here, then stops.
+    private func hold() {
+        guard let reporter else { return }
+        reporter.paused()
+        reporter.stop()
+        self.reporter = nil
+        restartReporter = true
+    }
+
+    private func endTv(finished: Bool = false) {
+        guard watching == .tv else { return }
+        watching = .none
+        tvName = nil
+        if finished {
+            resumeMs = 0
+            Task { await finish() }
+        } else {
+            screen = .before
+        }
+    }
+
+    func stopTv() {
+        guard watching == .tv else { return }
+        endTv()
+        session.cast?.stop()
+    }
+
+    private func line(for error: any Error) -> String {
+        session.line(for: error, [
+            "no_access": "Your membership is not active.",
+            "deleting": "This account is being deleted, so classes cannot play.",
+            "mux_unavailable": "This class won't play right now. Try again in a few minutes.",
+            "class_unknown": "This class is no longer in the library.",
+        ], otherwise: "This class could not start. Check your connection and try again.")
+    }
+}

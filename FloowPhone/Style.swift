@@ -15,6 +15,11 @@ enum Palette {
     static var line: Color { Color(hex: 0x1F1715, opacity: 0.14) }
     static var lineStrong: Color { Color(hex: 0x1F1715, opacity: 0.32) }
     static var shade: Color { Color(hex: 0xDCD5C8) }
+    /// The player room and the TV
+    static var dark: Color { Color(hex: 0x1F1715) }
+    static var onDark: Color { Color(hex: 0xF3EDE2) }
+    /// Only on dark, under ink text
+    static var gold: Color { Color(hex: 0xA08A55) }
 }
 
 extension Color {

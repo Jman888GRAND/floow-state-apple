@@ -1,0 +1,170 @@
+import Foundation
+import GoogleCast
+
+/// What the player sends our Cast receiver: one load of the play ID, as the website's Play on TV does.
+struct CastLoad: Equatable {
+    let contentID: String
+    let title: String
+    let startMs: Int
+    let autoplay: Bool
+    let customData: [String: String]
+}
+
+enum CastEvent: Equatable {
+    /// A TV was chosen and its session started
+    case connected
+    /// The session ended, failed to start or was suspended
+    case disconnected
+    /// Where the class has got to on the TV
+    case position(Int)
+    /// The class played to its end on the TV
+    case finished
+    /// The class stopped on the TV for another reason: stopped from another phone, replaced by another sender, or failed
+    case stopped(failed: Bool)
+}
+
+/// The one seam between the player and the Google Cast SDK, so the tests and the stand-in API can fake the TV.
+@MainActor
+protocol CastLink: AnyObject {
+    /// The connected TV's name
+    var device: String? { get }
+    var onEvent: (@MainActor (CastEvent) -> Void)? { get set }
+    /// Opens Google's device picker. A chosen TV arrives as `.connected`.
+    func choose()
+    func load(_ request: CastLoad) async throws
+    /// Stops the class on the TV and ends the session
+    func stop()
+    /// Ends the session and leaves the TV alone
+    func disconnect()
+}
+
+struct CastFailed: Error {}
+
+@MainActor
+final class GoogleCast: NSObject, CastLink {
+    var onEvent: (@MainActor (CastEvent) -> Void)?
+    private let context: GCKCastContext
+    private var loading: (request: GCKRequest, done: CheckedContinuation<Void, any Error>)?
+    /// The play ID on the TV once our load has completed
+    private var loadedID: String?
+
+    /// Nil without a receiver app ID: Google's default receiver cannot play a play ID, so there is no Chromecast.
+    static func make(appID: String) -> GoogleCast? {
+        appID.isEmpty ? nil : GoogleCast(appID: appID)
+    }
+
+    private init(appID: String) {
+        GCKCastContext.setSharedInstanceWith(GCKCastOptions(discoveryCriteria: GCKDiscoveryCriteria(applicationID: appID)))
+        context = GCKCastContext.sharedInstance()
+        super.init()
+        context.sessionManager.add(self)
+    }
+
+    var device: String? {
+        context.sessionManager.currentCastSession?.device.friendlyName
+    }
+
+    // Discovery waits for this first tap, so the local network prompt comes when the member asks for a TV
+    func choose() {
+        context.discoveryManager.startDiscovery()
+        context.presentCastDialog()
+    }
+
+    func load(_ request: CastLoad) async throws {
+        guard let client = context.sessionManager.currentCastSession?.remoteMediaClient else { throw CastFailed() }
+        let media = GCKMediaInformationBuilder(contentID: request.contentID)
+        media.streamType = .buffered
+        media.contentType = "application/x-mpegurl"
+        let metadata = GCKMediaMetadata(metadataType: .generic)
+        metadata.setString(request.title, forKey: kGCKMetadataKeyTitle)
+        media.metadata = metadata
+        media.customData = request.customData
+        let data = GCKMediaLoadRequestDataBuilder()
+        data.mediaInformation = media.build()
+        data.startTime = Double(request.startMs) / 1000
+        data.autoplay = NSNumber(value: request.autoplay)
+        client.add(self)
+        loadedID = nil
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
+            let sent = client.loadMedia(with: data.build())
+            sent.delegate = self
+            loading = (sent, done)
+        }
+        loadedID = request.contentID
+    }
+
+    func stop() {
+        context.sessionManager.endSessionAndStopCasting(true)
+    }
+
+    func disconnect() {
+        context.sessionManager.endSessionAndStopCasting(false)
+    }
+
+    private func settle(_ request: GCKRequest?, _ error: (any Error)?) {
+        guard let loading, request == nil || request === loading.request else { return }
+        self.loading = nil
+        if let error { loading.done.resume(throwing: error) } else { loading.done.resume() }
+    }
+
+    private func ended() {
+        loadedID = nil
+        settle(nil, CastFailed())
+        onEvent?(.disconnected)
+    }
+}
+
+extension GoogleCast: @preconcurrency GCKSessionManagerListener {
+    func sessionManager(_ sessionManager: GCKSessionManager, didStart session: GCKSession) {
+        onEvent?(.connected)
+    }
+
+    func sessionManager(_ sessionManager: GCKSessionManager, didEnd session: GCKSession, withError error: (any Error)?) {
+        ended()
+    }
+
+    func sessionManager(_ sessionManager: GCKSessionManager, didFailToStart session: GCKSession, withError error: any Error) {
+        ended()
+    }
+
+    func sessionManager(_ sessionManager: GCKSessionManager, didSuspend session: GCKSession, with reason: GCKConnectionSuspendReason) {
+        ended()
+    }
+}
+
+extension GoogleCast: @preconcurrency GCKRemoteMediaClientListener {
+    func remoteMediaClient(_ client: GCKRemoteMediaClient, didUpdate mediaStatus: GCKMediaStatus?) {
+        guard let loadedID, let status = mediaStatus else { return }
+        if status.playerState == .idle {
+            switch status.idleReason {
+            case .none:
+                return
+            case .finished:
+                onEvent?(.finished)
+            default:
+                onEvent?(.stopped(failed: status.idleReason == .error))
+            }
+            self.loadedID = nil
+        } else if status.mediaInformation?.contentID != loadedID {
+            // Another sender loaded something else
+            self.loadedID = nil
+            onEvent?(.stopped(failed: false))
+        } else {
+            onEvent?(.position(Int((client.approximateStreamPosition() * 1000).rounded())))
+        }
+    }
+}
+
+extension GoogleCast: @preconcurrency GCKRequestDelegate {
+    func requestDidComplete(_ request: GCKRequest) {
+        settle(request, nil)
+    }
+
+    func request(_ request: GCKRequest, didFailWithError error: GCKError) {
+        settle(request, error)
+    }
+
+    func request(_ request: GCKRequest, didAbortWith abortReason: GCKRequestAbortReason) {
+        settle(request, CastFailed())
+    }
+}
