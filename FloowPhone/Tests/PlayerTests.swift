@@ -366,6 +366,7 @@ extension PhoneTests {
         await model.play()
         model.video.player?.play()
         model.playerStatus(.playing)
+        try await Task.sleep(for: .milliseconds(300))
         // The grant from Play here runs out within the minute, so Play on TV asks again, and that fails
         clock.ms += 3_600_000
         FixtureAPI.offline("/api/play/c-bi-1")
