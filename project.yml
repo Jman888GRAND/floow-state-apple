@@ -17,15 +17,34 @@ targets:
   FloowPhone:
     type: application
     platform: iOS
-    sources: [FloowPhone]
+    sources:
+      - path: FloowPhone
+        excludes:
+          - "Tests/**"
+          - "UITests/**"
     dependencies:
       - package: FloowKit
+    entitlements:
+      path: FloowPhone/FloowPhone.entitlements
+      properties:
+        com.apple.developer.applesignin: [Default]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.floowstate.phone
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-    scheme: {}
+    scheme:
+      testTargets:
+        - FloowPhoneUITests
+  FloowPhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [FloowPhone/UITests]
+    dependencies:
+      - target: FloowPhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.floowstate.phone.uitests
   FloowTV:
     type: application
     platform: tvOS

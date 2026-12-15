@@ -28,7 +28,7 @@ jobs:
 
   apple-phone:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
@@ -41,13 +41,40 @@ jobs:
         run: |
           xcodebuild -version
           xcodegen generate
-      - name: Build iPhone app for the simulator
-        run: >-
-          xcodebuild build -quiet
-          -project Floow.xcodeproj
-          -scheme FloowPhone
-          -destination 'generic/platform=iOS Simulator'
-          CODE_SIGNING_ALLOWED=NO
+      # iPhone 17 on iOS 26.5 is installed with Xcode 26.6 on the macos-26 image (runner-images macos-26-arm64 readme)
+      - name: Test iPhone app on the simulator
+        shell: bash
+        run: |
+          mkdir -p build
+          xcodebuild test \
+            -project Floow.xcodeproj \
+            -scheme FloowPhone \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' \
+            -resultBundlePath build/FloowPhone.xcresult \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/xcodebuild.log
+      - name: Export screenshots
+        if: always()
+        shell: bash
+        run: |
+          if [ -d build/FloowPhone.xcresult ]; then
+            xcrun xcresulttool export attachments --path build/FloowPhone.xcresult --output-path build/screenshots
+          fi
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FloowPhone-test-results
+          path: |
+            build/FloowPhone.xcresult
+            build/xcodebuild.log
+          if-no-files-found: warn
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FloowPhone-screenshots
+          path: build/screenshots
+          if-no-files-found: warn
 
   apple-tv:
     runs-on: macos-26
