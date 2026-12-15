@@ -84,7 +84,6 @@ final class SignInModel {
     /// How long until the next nonce fetch: as the current one runs out, or 5 seconds after a network or server
     /// failure. Nil after a rate limit (the member retries) or when Sign in with Apple is not set up.
     var appleNextFetch: Duration? {
-        if let left = appleNonceLeft { return max(left, .seconds(5)) }
         return applePolls ? .seconds(5) : nil
     }
 
