@@ -90,9 +90,13 @@ struct MessageField: View {
 }
 
 extension View {
-    /// Marks the Send button for `MessageField`. The mark reaches 16pt below the button without moving anything, so
-    /// the scroll leaves the button 16pt above the keyboard.
+    /// Marks the Send button for `MessageField`: a real 16pt space under it is what the scroll brings to the
+    /// keyboard's top edge, predictive bar included, so the button sits 16pt above it and the page can always scroll
+    /// that far.
     func messageSend() -> some View {
-        padding(.bottom, 16).id(MessageField.send).padding(.bottom, -16)
+        VStack(alignment: .leading, spacing: 0) {
+            self
+            Color.clear.frame(height: 16).id(MessageField.send)
+        }
     }
 }

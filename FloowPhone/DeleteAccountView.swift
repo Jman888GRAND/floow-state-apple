@@ -6,9 +6,9 @@ import SwiftUI
 final class DeleteAccountModel {
     var errorLine: String?
     var busy = false
-    /// The paid time left and what the API offers instead, or a warning when that could not load
+    /// The paid time left and what the API offers instead, or a line saying it could not load
     private(set) var previewLines: [String] = []
-    /// Once the paid time has been shown, or could not load
+    /// Only once the paid time has been shown: the member decides knowing what deleting ends
     private(set) var canDelete = false
     /// The paid time could not be checked
     private(set) var previewFailed = false
@@ -22,11 +22,15 @@ final class DeleteAccountModel {
                 previewLines = []
             }
         } catch let error as APIError where error.code == "demo_account" {
-            // The API refuses the demo account every delete call: there is no paid time to warn about
+            // The API refuses the demo account every delete call: there is no paid time to show
             previewLines = []
         } catch {
-            previewLines = ["We could not check whether you have paid time left. Deleting ends any paid time at once."]
+            previewLines = ["We could not check whether you have paid time left. Try again."]
+            previewFailed = true
+            canDelete = false
+            return
         }
+        previewFailed = false
         canDelete = true
     }
 
@@ -58,6 +62,10 @@ struct DeleteAccountView: View {
                 // Plain text only: the alternative is the API's own line, with no button or link
                 ForEach(model.previewLines, id: \.self) { line in
                     Text(line).bodyText()
+                }
+                if model.previewFailed {
+                    Button("Try again") { Task { await model.preview(session) } }
+                        .buttonStyle(.textLink)
                 }
                 Choice(title: "Delete") {
                     Text("Deleting ends your access at once and deletes your account and class history. It cannot be undone.")

@@ -99,8 +99,12 @@ final class SignInModel {
                 appleError = nil
             }
         } catch {
-            // Only a failed connection is worth trying again; an answer from the API stays the same
-            appleRetry = !(error is APIError)
+            // A lost connection or a server error passes; not_configured stays until Sign in with Apple is set up
+            if let error = error as? APIError {
+                appleRetry = error.status >= 500 && error.code != "not_configured"
+            } else {
+                appleRetry = true
+            }
             appleError = session.line(for: error, Lines.with(["not_configured": "Sign in with Apple is not available yet. Use your email."]),
                                       otherwise: "Sign in with Apple did not start. Try again, or use your email.")
         }
@@ -224,8 +228,10 @@ struct SignInView: View {
                         if let line = model.codeError {
                             Text(line).smallText()
                         }
-                        Button("Sign in") { Task { await model.verify(session) } }
-                            .buttonStyle(.primary)
+                        Button { Task { await model.verify(session) } } label: {
+                            Text("Sign in").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.primary)
                             .disabled(model.busy)
                         Button("Use a different email") { model.restart() }
                             .buttonStyle(.textLink)

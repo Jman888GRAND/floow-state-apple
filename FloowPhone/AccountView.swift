@@ -93,7 +93,11 @@ struct AccountView: View {
                     Block {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Email").smallText()
+                            // One line, the middle shortened if it must, so the domain stays readable at large text sizes
                             Text(Format.email(me)).bodyText()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .truncationMode(.middle)
                         }
                         Button("Sign out") { Task { await model.signOut(session) } }
                             .buttonStyle(.textLink)

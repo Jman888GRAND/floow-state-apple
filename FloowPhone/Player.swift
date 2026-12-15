@@ -354,6 +354,8 @@ final class PlayerModel {
         case .released:
             castLink += 1
             choosing = nil
+            // Where the class had got to, before the next page's load replaces it on the TV
+            keepTvPlace()
             endTv()
         }
     }

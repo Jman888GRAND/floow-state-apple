@@ -59,24 +59,29 @@ enum CastReading: Equatable {
     case finished
     case stopped(failed: Bool)
 
-    /// `loaded` is our play ID once its load completed; `bound` the media session it plays in, once seen.
+    /// `loaded` is our play ID once its load completed; `bound` the media session it plays in, once seen playing.
     static func of(loaded: String?, bound: Int?, idle: Idle?, content: String?, session: Int) -> CastReading {
         guard let loaded else { return .ignore }
-        if let idle {
-            guard bound == nil || bound == session else { return .ignore }
-            switch idle {
-            case .none: return .ignore
-            case .finished: return .finished
-            case .error: return .stopped(failed: true)
-            case .other: return .stopped(failed: false)
-            }
+        guard let bound else {
+            // Until our class is seen playing, no end is ours: it may be the class before it ending late
+            return idle == nil && content == loaded ? .playing(session: session) : .ignore
         }
-        return content == loaded ? .playing(session: session) : .stopped(failed: false)
+        guard session == bound else {
+            // Another sender's class in a new session; anything else from an older session is not ours
+            return idle == nil && content != loaded ? .stopped(failed: false) : .ignore
+        }
+        switch idle {
+        case nil: return content == loaded ? .playing(session: session) : .stopped(failed: false)
+        case Idle.none?: return .ignore
+        case Idle.finished?: return .finished
+        case Idle.error?: return .stopped(failed: true)
+        case Idle.other?: return .stopped(failed: false)
+        }
     }
 
-    /// Whether the receiver's current media is our class, so Stop may end it
+    /// Whether the receiver's current media session is our class's, so Stop may end it
     static func isOurs(loaded: String?, bound: Int?, session: Int?) -> Bool {
-        true
+        loaded != nil && bound != nil && session == bound
     }
 }
 
@@ -145,6 +150,8 @@ final class GoogleCast: NSObject, CastLink {
             loading = (sent, done)
         }
         loadedID = request.contentID
+        // The status that came with the load may already show our class playing
+        if let status = client.mediaStatus, case .playing(let session) = reading(status) { mediaSession = session }
     }
 
     func stop() {
