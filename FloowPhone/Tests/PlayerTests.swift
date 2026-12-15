@@ -690,8 +690,21 @@ extension PhoneTests {
         #expect(first.resumeMs == 1_504_000)
     }
 
-    @Test func muxDataIsOff() {
-        #expect(Bundle.main.object(forInfoDictionaryKey: "FloowMuxEnvKey") == nil)
+    @Test func theAppLinksNoMuxModule() {
+        // Mux Data's monitor and its core: nothing of Mux's is in the app to start
+        #expect(NSClassFromString("MUXSDKStats") == nil)
+        #expect(NSClassFromString("MUXSDKCore") == nil)
+    }
+
+    @Test func theStreamIsMuxsSignedURL() throws {
+        #expect(StreamURL.of(playbackId: "pb_abc123", token: "h.p.s").absoluteString
+                == "https://stream.mux.com/pb_abc123.m3u8?token=h.p.s")
+        // A token is encoded, and only ever in the query
+        let url = StreamURL.of(playbackId: "pb_abc123", token: "a+b/c=d&e f")
+        #expect(url.absoluteString == "https://stream.mux.com/pb_abc123.m3u8?token=a%2Bb%2Fc%3Dd%26e%20f")
+        let parts = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        #expect(parts.path == "/pb_abc123.m3u8")
+        #expect(parts.queryItems == [URLQueryItem(name: "token", value: "a+b/c=d&e f")])
     }
 
     // MARK: Stale answers

@@ -86,6 +86,13 @@ final class Session {
     }
 }
 
+/// The signed stream for a play grant, built as the website's Cast receiver builds it.
+enum StreamURL {
+    static func of(playbackId: String, token: String) -> URL {
+        URL(string: "https://stream.mux.com/\(playbackId).m3u8?token=\(token)")!
+    }
+}
+
 enum Lines {
     static let generic = "Something went wrong. Please try again."
 
