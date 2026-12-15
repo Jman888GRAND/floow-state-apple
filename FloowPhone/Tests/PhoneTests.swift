@@ -189,6 +189,7 @@ struct PhoneTests {
         #expect(model.appleNonce == FixtureAPI.appleNonce)
         #expect(model.appleError == nil)
         #expect(!model.appleRetry)
+        #expect(model.appleNextFetch != nil)
     }
 
     @Test func appleSignInNotConfiguredStopsAndOffersNoRetry() async {

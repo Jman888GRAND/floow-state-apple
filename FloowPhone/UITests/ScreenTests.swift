@@ -49,8 +49,12 @@ final class ScreenTests: XCTestCase {
     private func dismissSystemBanner() {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let banner = springboard.descendants(matching: .any).matching(identifier: "NotificationShortLookView").firstMatch
-        guard banner.exists else { return }
-        banner.swipeUp()
+        guard banner.exists, banner.isHittable else { return }
+        // Swiped by coordinates from one frame read, so the gesture never looks the banner up again
+        let frame = banner.frame
+        let origin = springboard.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+            .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: frame.midX, dy: max(0, frame.minY - 100))))
         _ = banner.waitForNonExistence(timeout: 3)
     }
 
