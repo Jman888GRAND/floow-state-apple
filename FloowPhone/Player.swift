@@ -101,7 +101,8 @@ final class PlayerModel {
             screen = .room
             begin()
         } catch {
-            if live(current) { self.error = line(for: error) }
+            guard live(current) else { return }
+            self.error = await line(for: error)
         }
     }
 
@@ -329,7 +330,7 @@ final class PlayerModel {
             cast.disconnect()
             watching = .none
             screen = .before
-            self.error = line(for: error)
+            self.error = await line(for: error)
         }
     }
 
@@ -360,9 +361,14 @@ final class PlayerModel {
         session.cast?.stop()
     }
 
-    private func line(for error: any Error) -> String {
-        session.line(for: error, [
-            "no_access": "Your membership is not active.",
+    /// The grant decides who plays what: an account without a membership may still be granted a class, so Play is
+    /// never hidden and a refusal is only explained afterwards.
+    private func line(for error: any Error) async -> String {
+        if (error as? APIError)?.code == "no_access" {
+            let member = (try? await session.api.me())?.subscription != nil
+            return member ? "Your membership is not active." : "You're not a member yet, so this class isn't available to you."
+        }
+        return session.line(for: error, [
             "deleting": "This account is being deleted, so classes cannot play.",
             "mux_unavailable": "This class won't play right now. Try again in a few minutes.",
             "class_unknown": "This class is no longer in the library.",

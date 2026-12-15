@@ -13,6 +13,8 @@ final class FixtureAPI: URLProtocol {
         case demo
         /// A member whose membership has ended
         case lapsed
+        /// An account with no membership: every play refused unless the class is granted to it
+        case visitor
     }
 
     struct Request: Sendable {
@@ -34,6 +36,7 @@ final class FixtureAPI: URLProtocol {
         var steppedUp = false
         var nonceLifeMs = 600_000
         var held: [String: DispatchSemaphore] = [:]
+        var granted: Set<String> = []
     }
 
     private static let state = State()
@@ -53,7 +56,13 @@ final class FixtureAPI: URLProtocol {
             state.nonceLifeMs = 600_000
             state.held.values.forEach { $0.signal() }
             state.held = [:]
+            state.granted = []
         }
+    }
+
+    /// The class plays for an account without access, as a per-account class grant will allow.
+    static func grant(_ classId: String) {
+        state.lock.withLock { _ = state.granted.insert(classId) }
     }
 
     /// Calls to `path` get no answer until `release(path)`.
@@ -196,7 +205,7 @@ final class FixtureAPI: URLProtocol {
             return (200, progress[String(path.dropFirst("/api/progress/".count))] ?? #"{"position_ms":null,"finished":false}"#)
         case ("POST", _) where path.hasPrefix("/api/play/"):
             let id = String(path.dropFirst("/api/play/".count))
-            if s.scenario == .lapsed { return (403, #"{"error":"no_access"}"#) }
+            if (s.scenario == .lapsed || s.scenario == .visitor) && !s.granted.contains(id) { return (403, #"{"error":"no_access"}"#) }
             guard classes.contains(where: { $0.id == id }) else { return (404, #"{"error":"class_unknown"}"#) }
             let expires = Int(Date().timeIntervalSince1970 * 1000) + 3_600_000
             return (200, #"{"play_id":"play.\#(id)","playback_id":"pb.\#(id)","playback_token":"pt.\#(id)","report_credential":"rc.\#(id)","expires_at":\#(expires)}"#)
@@ -213,6 +222,8 @@ final class FixtureAPI: URLProtocol {
             return #"{"id":"m-member","email":"member@example.com","email_verified":true,"apple_linked":false,"status":"active","is_demo":false,"access":true,"subscription":{"status":"active","plan":"yearly","currency":"AUD","amount":38000,"paid_through":\#(paidThrough),"trial_ends_at":null,"grace_until":null,"pause_starts_at":null,"pause_resumes_at":null,"pending_plan":null,"pending_plan_from":null,"lines":["A$380 a year, renews on 14 January."]}}"#
         case .demo:
             return #"{"id":"m-demo","email":"demo@example.com","email_verified":true,"apple_linked":false,"status":"active","is_demo":true,"access":true,"subscription":{"status":"comp","plan":null,"currency":null,"amount":null,"paid_through":null,"trial_ends_at":null,"grace_until":null,"pause_starts_at":null,"pause_resumes_at":null,"pending_plan":null,"pending_plan_from":null,"lines":["Complimentary membership."]}}"#
+        case .visitor:
+            return #"{"id":"m-visitor","email":"visitor@example.com","email_verified":true,"apple_linked":false,"status":"active","is_demo":false,"access":false,"subscription":null}"#
         case .lapsed:
             return #"{"id":"m-lapsed","email":"lapsed@example.com","email_verified":true,"apple_linked":false,"status":"active","is_demo":false,"access":false,"subscription":{"status":"ended","plan":"monthly","currency":"AUD","amount":3800,"paid_through":1790000000000,"trial_ends_at":null,"grace_until":null,"pause_starts_at":null,"pause_resumes_at":null,"pending_plan":null,"pending_plan_from":null,"lines":["Your membership has ended.","Your class history is kept if you come back."]}}"#
         }
