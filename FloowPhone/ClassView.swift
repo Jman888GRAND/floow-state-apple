@@ -9,6 +9,8 @@ struct ClassView: View {
     @State private var saving = false
     @State private var loadError: String?
     @State private var saveError: String?
+    @State private var message = MessageModel()
+    @State private var writing = false
 
     var body: some View {
         ScrollView {
@@ -37,6 +39,23 @@ struct ClassView: View {
                 if let line = saveError ?? loadError {
                     Text(line).smallText()
                 }
+                if detail != nil {
+                    if message.sent {
+                        Text("Thanks for writing. A person will reply within one working day.").bodyText()
+                    } else {
+                        Button("Message Florence about this class") { writing.toggle() }
+                            .buttonStyle(.textLink)
+                            .accessibilityValue(expanded)
+                        if writing {
+                            MessageField(label: "Your message", model: message)
+                            Button("Send message") {
+                                Task { await message.send(session, classId: id, MessageModel.classLines) }
+                            }
+                            .buttonStyle(.primary)
+                            .disabled(message.busy)
+                        }
+                    }
+                }
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -44,6 +63,10 @@ struct ClassView: View {
         .accessibilityIdentifier("class-page")
         .screen(detail?.title ?? "Class")
         .task { await load() }
+    }
+
+    private var expanded: String {
+        writing ? "Expanded" : "Collapsed"
     }
 
     private struct Fact: Hashable {

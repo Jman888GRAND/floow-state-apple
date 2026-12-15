@@ -141,6 +141,8 @@ final class FixtureAPI: URLProtocol {
             return (200, s.scenario == .member
                 ? #"{"cancel_instead":{"until":\#(paidThrough),"line":"Cancel instead and keep watching until 14 January"}}"#
                 : #"{"cancel_instead":null}"#)
+        case ("POST", "/api/messages"):
+            return demo ? refused : (201, #"{"id":"msg-\#(s.requests.count)"}"#)
         default:
             return (404, #"{"error":"not_found"}"#)
         }

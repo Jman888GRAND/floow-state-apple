@@ -64,6 +64,7 @@ final class AccountModel {
 struct AccountView: View {
     @Environment(Session.self) private var session
     @State private var model = AccountModel()
+    @State private var note = MessageModel()
 
     var body: some View {
         ScrollView {
@@ -110,6 +111,25 @@ struct AccountView: View {
                         }
                         if let line = model.devicesError {
                             Text(line).smallText()
+                        }
+                    }
+
+                    Block {
+                        Text("Write to us").sectionTitle()
+                        if note.sent {
+                            Text("Thank you, we have your note").cardName()
+                            Text("A person replies to \(me.email ?? "you") within one working day.").bodyText()
+                            Button("Back to account") { note.sent = false }
+                                .buttonStyle(.textLink)
+                        } else {
+                            MessageField(label: "Your note to us", model: note)
+                            HStack(spacing: 16) {
+                                Button("Send") { Task { await note.send(session, classId: nil, MessageModel.noteLines) } }
+                                    .buttonStyle(.primary)
+                                    .disabled(note.busy)
+                                Text("A person replies within one working day.").smallText()
+                            }
+                            Text("About a class? Use \"Message Florence about this class\" on the class page.").smallText()
                         }
                     }
 
