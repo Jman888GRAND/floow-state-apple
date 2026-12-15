@@ -29,6 +29,10 @@ final class FixtureAPI: URLProtocol {
         var requests: [Request] = []
         var signedOutDevices: Set<String> = []
         var saved: Set<String> = []
+        var offline: Set<String> = []
+        var askStepUp = false
+        var steppedUp = false
+        var nonceLifeMs = 600_000
     }
 
     private static let state = State()
@@ -42,7 +46,26 @@ final class FixtureAPI: URLProtocol {
             state.requests = []
             state.signedOutDevices = []
             state.saved = ["c-bi-2"]
+            state.offline = []
+            state.askStepUp = false
+            state.steppedUp = false
+            state.nonceLifeMs = 600_000
         }
+    }
+
+    /// Calls to `path` fail as if the phone had no connection.
+    static func offline(_ path: String) {
+        state.lock.withLock { _ = state.offline.insert(path) }
+    }
+
+    /// The next device sign-out wants a fresh step-up first.
+    static func askForStepUp() {
+        state.lock.withLock { state.askStepUp = true }
+    }
+
+    /// How long each Apple nonce lasts from when it is issued.
+    static func nonceLife(ms: Int) {
+        state.lock.withLock { state.nonceLifeMs = ms }
     }
 
     static var requests: [Request] {
@@ -58,9 +81,13 @@ final class FixtureAPI: URLProtocol {
         let path = request.url?.path ?? ""
         let recorded = Request(method: method, path: path, client: request.value(forHTTPHeaderField: "X-Floow-Client"),
                                authorization: request.value(forHTTPHeaderField: "Authorization"), body: Self.body(of: request))
-        let (status, json) = Self.state.lock.withLock {
+        let (status, json): (Int, String)? = Self.state.lock.withLock {
             Self.state.requests.append(recorded)
-            return Self.reply(recorded, Self.state)
+            return Self.state.offline.contains(path) ? nil : Self.reply(recorded, Self.state)
+        }
+        guard let (status, json) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
         }
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": "application/json"])!
@@ -96,7 +123,7 @@ final class FixtureAPI: URLProtocol {
         case ("POST", "/api/auth/code/verify"):
             return (200, #"{"token":"tok-\#(s.scenario.rawValue)","member":\#(me(s.scenario))}"#)
         case ("POST", "/api/auth/apple/nonce"):
-            return (200, #"{"nonce":"\#(appleNonce)","expires_at":1797000600000}"#)
+            return (200, #"{"nonce":"\#(appleNonce)","expires_at":\#(Int(Date().timeIntervalSince1970 * 1000) + s.nonceLifeMs)}"#)
         case ("POST", "/api/auth/apple/native"):
             return (200, #"{"token":"tok-apple","member":\#(me(s.scenario)),"created":false}"#)
         case ("POST", "/api/auth/sign-out"):
@@ -104,6 +131,7 @@ final class FixtureAPI: URLProtocol {
         case ("POST", "/api/auth/step-up/request"):
             return (200, #"{"sent":true}"#)
         case ("POST", "/api/auth/step-up/verify"):
+            s.steppedUp = true
             return (200, #"{"step_up_until":1797000600000}"#)
         case ("GET", "/api/me"):
             return (200, me(s.scenario))
@@ -132,6 +160,7 @@ final class FixtureAPI: URLProtocol {
             return (200, #"{"devices":[\#(list)]}"#)
         case ("DELETE", _) where path.hasPrefix("/api/account/devices/"):
             if demo { return refused }
+            if s.askStepUp && !s.steppedUp { return (403, #"{"error":"step_up_required"}"#) }
             s.signedOutDevices.insert(String(path.dropFirst("/api/account/devices/".count)))
             return (200, #"{"signed_out":true}"#)
         case ("POST", "/api/account/delete"):
@@ -142,7 +171,10 @@ final class FixtureAPI: URLProtocol {
                 ? #"{"cancel_instead":{"until":\#(paidThrough),"line":"Cancel instead and keep watching until 14 January"}}"#
                 : #"{"cancel_instead":null}"#)
         case ("POST", "/api/messages"):
-            return demo ? refused : (201, #"{"id":"msg-\#(s.requests.count)"}"#)
+            if demo { return refused }
+            let classId = request.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["class_id"] as? String
+            if let classId, !classes.contains(where: { $0.id == classId }) { return (404, #"{"error":"class_unknown"}"#) }
+            return (201, #"{"id":"msg-\#(s.requests.count)"}"#)
         default:
             return (404, #"{"error":"not_found"}"#)
         }

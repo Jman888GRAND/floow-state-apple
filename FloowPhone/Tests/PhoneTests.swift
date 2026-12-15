@@ -69,6 +69,32 @@ struct PhoneTests {
         #expect(FixtureAPI.requests.map(\.path) == ["/api/auth/sign-out"])
     }
 
+    @Test func signingOutWithoutAConnectionStillSignsOut() async {
+        let session = Session.fixture(.member, token: "tok")
+        FixtureAPI.offline("/api/auth/sign-out")
+        await AccountModel().signOut(session)
+        #expect(session.tokens.read() == nil)
+        #expect(!session.signedIn)
+        #expect(FixtureAPI.requests.map(\.path) == ["/api/auth/sign-out"])
+        #expect(FixtureAPI.requests.first?.authorization == "Bearer tok")
+    }
+
+    @Test func appleNonceIsFetchedAgainOnlyOnceItHasExpired() async {
+        let session = Session.fixture(.member)
+        let model = SignInModel()
+        await model.prepareApple(session)
+        await model.prepareApple(session)
+        #expect(FixtureAPI.requests.count == 1)
+        #expect(model.appleNonce == FixtureAPI.appleNonce)
+
+        FixtureAPI.nonceLife(ms: 0)
+        let stale = SignInModel()
+        await stale.prepareApple(session)
+        await stale.prepareApple(session)
+        #expect(FixtureAPI.requests.count == 3)
+        #expect(FixtureAPI.requests.allSatisfy { $0.path == "/api/auth/apple/nonce" })
+    }
+
     @Test func closingApplesSheetKeepsTheNonceAndSaysNothing() async {
         let session = Session.fixture(.member)
         let model = SignInModel()
@@ -114,6 +140,15 @@ struct PhoneTests {
         #expect(FixtureAPI.requests.isEmpty)
     }
 
+    @Test func messageAboutAClassThatHasGoneSaysSo() async {
+        let session = Session.fixture(.member, token: "tok")
+        let model = MessageModel()
+        model.text = "Hello"
+        await model.send(session, classId: "c-gone", MessageModel.classLines)
+        #expect(model.errorLine == "This class is no longer in the library.")
+        #expect(!model.sent)
+    }
+
     @Test func demoAccountCannotSendNotes() async {
         let session = Session.fixture(.demo, token: "tok")
         let model = MessageModel()
@@ -152,6 +187,28 @@ struct PhoneTests {
         #expect(model.planLines == ["Your membership is active."])
     }
 
+    @Test func membershipLinesSayNothingAboutMoney() throws {
+        func sub(_ status: String, trialEndsAt: Int? = nil, graceUntil: Int? = nil) throws -> Subscription {
+            let json = #"{"status":"\#(status)","plan":"monthly","currency":"AUD","amount":3800,"paid_through":null,"trial_ends_at":\#(trialEndsAt.map { String($0) } ?? "null"),"grace_until":\#(graceUntil.map { String($0) } ?? "null"),"pause_starts_at":null,"pause_resumes_at":null,"pending_plan":null,"pending_plan_from":null,"lines":[]}"#
+            return try JSONDecoder().decode(Subscription.self, from: Data(json.utf8))
+        }
+        let january = 1_799_928_000_000
+        #expect(Format.membership(try sub("trialing", trialEndsAt: january), now: 0) == ["Your membership is active."])
+        #expect(Format.membership(try sub("past_due"), now: 0) == ["There's a problem with your membership. Check your email."])
+        #expect(Format.membership(try sub("unpaid", graceUntil: january), now: 0)
+                == ["There's a problem with your membership. Check your email.", "You can keep watching until 14 January."])
+    }
+
+    @Test func accountShowsWhenTheDevicesListFails() async {
+        let session = Session.fixture(.member, token: "tok")
+        FixtureAPI.offline("/api/account/devices")
+        let model = AccountModel()
+        await model.load(session)
+        #expect(model.loadError == nil)
+        #expect(model.me?.email == "member@example.com")
+        #expect(model.devicesError == "Your devices could not load. Check your connection and pull down to try again.")
+    }
+
     @Test func signingOutADeviceDropsItFromTheList() async throws {
         let session = Session.fixture(.member, token: "tok")
         let model = AccountModel()
@@ -166,21 +223,29 @@ struct PhoneTests {
         })
     }
 
-    @Test func deleteShowsCancelInsteadWhenTheAPIOffersIt() async {
+    @Test func signingOutADeviceAsksToConfirmThenTriesAgain() async throws {
         let session = Session.fixture(.member, token: "tok")
-        let model = DeleteAccountModel()
+        FixtureAPI.askForStepUp()
+        let model = AccountModel()
         await model.load(session)
-        #expect(model.errorLine == nil)
-        #expect(model.cancelInstead?.line == "Cancel instead and keep watching until 14 January")
-        #expect(body(FixtureAPI.requests.last) == [:] as NSDictionary)
-    }
-
-    @Test func deleteShowsNoCancelInsteadWhenItIsNull() async {
-        let session = Session.fixture(.lapsed, token: "tok")
-        let model = DeleteAccountModel()
-        await model.load(session)
-        #expect(model.errorLine == nil)
-        #expect(model.cancelInstead == nil)
+        let web = try #require(model.devices.first { $0.id == "s-web" })
+        let signOut = Task { await model.signOut(device: web, session) }
+        for _ in 0..<500 where !session.stepUp.shown {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(session.stepUp.shown)
+        #expect(session.stepUp.sent == "We sent a code to member@example.com. Enter it to carry on.")
+        #expect(session.stepUp.showCode && !session.stepUp.showApple)
+        session.stepUp.code = "123 456"
+        await session.stepUp.confirm(session)
+        await signOut.value
+        #expect(!session.stepUp.shown)
+        #expect(model.devicesError == nil)
+        #expect(model.devices.map(\.id) == ["s-phone", "s-tv"])
+        let calls = FixtureAPI.requests.dropFirst(2).map { "\($0.method) \($0.path)" }
+        #expect(calls == ["DELETE /api/account/devices/s-web", "POST /api/auth/step-up/request", "POST /api/auth/step-up/verify",
+                          "DELETE /api/account/devices/s-web", "GET /api/account/devices"])
+        #expect(body(FixtureAPI.requests.first { $0.path == "/api/auth/step-up/verify" }) == ["code": "123456"] as NSDictionary)
     }
 
     @Test func deletingSignsOutAndSaysSo() async throws {
@@ -197,8 +262,11 @@ struct PhoneTests {
 
     @Test func demoAccountGetsAPlainLine() async throws {
         let session = Session.fixture(.demo, token: "tok")
+        let account = AccountModel()
+        await account.load(session)
+        let me = try #require(account.me)
         let model = DeleteAccountModel()
-        await model.load(session)
+        await model.delete(session, me: me)
         #expect(model.errorLine == "This is the demo account, so it cannot be changed.")
         #expect(session.signedIn)
     }

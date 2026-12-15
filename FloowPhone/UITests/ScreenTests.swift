@@ -3,7 +3,7 @@ import XCTest
 // Every screen against the stand-in API (FLOOW_FIXTURES): a screenshot of each, and the reader-app rule over each
 // screen's visible text.
 final class ScreenTests: XCTestCase {
-    private static let banned = ["buy", "price", "$", "subscribe", "join", "sign up", "trial", "http", "www."]
+    private static let banned = ["buy", "price", "$", "subscribe", "join", "sign up", "trial", "free", "charged", "http", "www."]
 
     @MainActor
     private func launch(_ scenario: String) -> XCUIApplication {
@@ -36,6 +36,15 @@ final class ScreenTests: XCTestCase {
                 XCTFail("\(name): \"\(text)\" has \"\(word)\"")
             }
         }
+    }
+
+    /// The button sits fully above the on-screen keyboard.
+    @MainActor
+    private func assertAboveKeyboard(_ app: XCUIApplication, _ button: XCUIElement, _ name: String) {
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "no keyboard")
+        XCTAssertTrue(button.exists, name)
+        XCTAssertLessThanOrEqual(button.frame.maxY, keyboard.frame.minY, "\(name) is under the keyboard")
     }
 
     @MainActor
@@ -98,6 +107,8 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue(message.waitForExistence(timeout: 5))
         message.tap()
         message.typeText("How deep should the hold go?")
+        let send = app.buttons["Send message"]
+        assertAboveKeyboard(app, send, "Send message")
         try check(app, "07a Class message")
         app.buttons["Send message"].tap()
         XCTAssertTrue(app.staticTexts["Thanks for writing. A person will reply within one working day."].waitForExistence(timeout: 5))
@@ -115,11 +126,18 @@ final class ScreenTests: XCTestCase {
         app.buttons["Sign out Web browser"].tap()
         XCTAssertTrue(app.buttons["Sign out Web browser"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Sign out Living room"].exists)
-        XCTAssertTrue(app.textViews["Your note to us"].exists)
+        let note = app.textViews["Your note to us"]
+        XCTAssertTrue(note.exists)
+        note.tap()
+        note.typeText("Hello")
+        assertAboveKeyboard(app, app.buttons["Send"], "Send")
+        try check(app, "09a Write to us")
+        app.buttons["Send"].tap()
+        XCTAssertTrue(app.staticTexts["Thank you, we have your note"].waitForExistence(timeout: 5))
 
         app.buttons["Delete account"].tap()
-        XCTAssertTrue(app.staticTexts["Cancel instead and keep watching until 14 January"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Delete my account"].exists)
+        XCTAssertTrue(app.buttons["Delete my account"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Cancel instead"].exists)
         try check(app, "10 Delete account")
     }
 
@@ -138,6 +156,8 @@ final class ScreenTests: XCTestCase {
         app.tabBars.buttons["Account"].tap()
         XCTAssertTrue(app.buttons["Delete account"].waitForExistence(timeout: 5))
         app.buttons["Delete account"].tap()
+        XCTAssertTrue(app.buttons["Delete my account"].waitForExistence(timeout: 5))
+        app.buttons["Delete my account"].tap()
         XCTAssertTrue(app.staticTexts["This is the demo account, so it cannot be changed."].waitForExistence(timeout: 5))
         try check(app, "12 Demo delete account")
         XCTAssertEqual(app.state, .runningForeground)
