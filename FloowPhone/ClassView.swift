@@ -20,16 +20,12 @@ struct ClassView: View {
         ZStack {
             switch player?.screen {
             case .room?:
-                if let player {
-                    PlayerRoom(model: player, canCast: session.cast != nil)
-                        .toolbar(.hidden, for: .navigationBar, .tabBar)
-                }
+                if let player { PlayerRoom(model: player, canCast: session.cast != nil) }
             case .end?:
                 EndScreen(next: player?.next) {
                     player?.done()
                     dismiss()
                 }
-                .toolbar(.hidden, for: .navigationBar, .tabBar)
             default:
                 ScrollViewReader { proxy in
                     page(proxy)
@@ -38,6 +34,8 @@ struct ClassView: View {
                 .refreshable { await load() }
             }
         }
+        // One modifier whose value only changes with the screen: one inside each branch kept the end screen redrawing
+        .toolbar((player?.screen ?? .before) == .before ? .automatic : .hidden, for: .navigationBar, .tabBar)
         .task {
             if player == nil { player = PlayerModel(classId: id, session: session) }
             await load()
