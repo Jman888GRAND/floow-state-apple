@@ -19,6 +19,8 @@ final class FixtureAPI: URLProtocol {
         /// An account with no membership: every play refused unless the class is granted to it (the player's grant
         /// path; the class page does not offer Play to it yet)
         case visitor
+        /// An account with no membership, signed in with Apple and with no email address on it
+        case appleOnly
     }
 
     /// Why a sign-in code is refused with 429 too_many_tries, as the API does on iOS
@@ -44,6 +46,7 @@ final class FixtureAPI: URLProtocol {
         var signedOutDevices: Set<String> = []
         var saved: Set<String> = []
         var offline: Set<String> = []
+        var slow: Set<String> = []
         var askStepUp = false
         var steppedUp = false
         var nonceLifeMs = 600_000
@@ -71,6 +74,7 @@ final class FixtureAPI: URLProtocol {
             state.signedOutDevices = []
             state.saved = ["c-bi-2"]
             state.offline = []
+            state.slow = []
             state.askStepUp = false
             state.steppedUp = false
             state.nonceLifeMs = 600_000
@@ -115,6 +119,13 @@ final class FixtureAPI: URLProtocol {
     /// Calls to `path` are answered again.
     static func online(_ path: String) {
         state.lock.withLock { _ = state.offline.remove(path) }
+    }
+
+    static let slowAnswer: TimeInterval = 6
+
+    /// Calls to `path` are answered `slowAnswer` seconds late, so a UI test sees the page loading.
+    static func slow(_ path: String) {
+        state.lock.withLock { _ = state.slow.insert(path) }
     }
 
     /// The nonce route answers 503 maintenance until called again with false.
@@ -175,14 +186,27 @@ final class FixtureAPI: URLProtocol {
             return Self.state.held[path]
         }
         gate?.wait()
-        let answer: (Int, String)? = Self.state.lock.withLock {
-            Self.state.offline.contains(path) ? nil : Self.reply(recorded, Self.state)
+        let (answer, slow): ((Int, String)?, Bool) = Self.state.lock.withLock {
+            (Self.state.offline.contains(path) ? nil : Self.reply(recorded, Self.state), Self.state.slow.contains(path))
         }
         guard let answer else {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
         }
-        let (status, json) = answer
+        late = answer
+        if slow {
+            // On this thread's run loop, where URL loading expects the answer
+            perform(#selector(answerLate), with: nil, afterDelay: Self.slowAnswer)
+        } else {
+            answerLate()
+        }
+    }
+
+    private var late: (Int, String)?
+
+    @objc private func answerLate() {
+        guard let late else { return }
+        let (status, json) = late
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -238,6 +262,9 @@ final class FixtureAPI: URLProtocol {
         case ("POST", "/api/auth/step-up/request"):
             return (200, #"{"sent":true}"#)
         case ("POST", "/api/auth/step-up/verify"):
+            let code = request.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["code"] as? String
+            if s.codeLimit != nil { return (429, #"{"error":"too_many_tries"}"#) }
+            if code == "000000" { return (400, #"{"error":"code_invalid"}"#) }
             s.steppedUp = true
             return (200, #"{"step_up_until":1797000600000}"#)
         case ("GET", "/api/me"):
@@ -286,7 +313,7 @@ final class FixtureAPI: URLProtocol {
             return (200, progress[String(path.dropFirst("/api/progress/".count))] ?? #"{"position_ms":null,"finished":false}"#)
         case ("POST", _) where path.hasPrefix("/api/play/"):
             let id = String(path.dropFirst("/api/play/".count))
-            if (s.scenario == .lapsed || s.scenario == .visitor) && !s.granted.contains(id) { return (403, #"{"error":"no_access"}"#) }
+            if [.lapsed, .visitor, .appleOnly].contains(s.scenario) && !s.granted.contains(id) { return (403, #"{"error":"no_access"}"#) }
             guard classes.contains(where: { $0.id == id }) else { return (404, #"{"error":"class_unknown"}"#) }
             let expires = Int(Date().timeIntervalSince1970 * 1000) + 3_600_000
             return (200, #"{"play_id":"play.\#(id)","playback_id":"pb.\#(id)","playback_token":"pt.\#(id)","report_credential":"rc.\#(id)","expires_at":\#(expires)}"#)
@@ -307,6 +334,8 @@ final class FixtureAPI: URLProtocol {
             return #"{"id":"m-demo","email":"demo@example.com","email_verified":true,"apple_linked":false,"status":"active","is_demo":true,"access":true,"subscription":{"status":"comp","plan":null,"currency":null,"amount":null,"paid_through":null,"trial_ends_at":null,"grace_until":null,"pause_starts_at":null,"pause_resumes_at":null,"pending_plan":null,"pending_plan_from":null,"lines":["Complimentary membership."]}}"#
         case .visitor:
             return #"{"id":"m-visitor","email":"visitor@example.com","email_verified":true,"apple_linked":false,"status":"active","is_demo":false,"access":false,"subscription":null}"#
+        case .appleOnly:
+            return #"{"id":"m-apple","email":null,"email_verified":false,"apple_linked":true,"status":"active","is_demo":false,"access":false,"subscription":null}"#
         case .lapsed:
             return #"{"id":"m-lapsed","email":"lapsed@example.com","email_verified":true,"apple_linked":false,"status":"active","is_demo":false,"access":false,"subscription":{"status":"ended","plan":"monthly","currency":"AUD","amount":3800,"paid_through":1790000000000,"trial_ends_at":null,"grace_until":null,"pause_starts_at":null,"pause_resumes_at":null,"pending_plan":null,"pending_plan_from":null,"lines":["Your membership has ended.","Your class history is kept if you come back."]}}"#
         }

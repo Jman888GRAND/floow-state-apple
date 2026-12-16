@@ -1,14 +1,31 @@
 import FloowKit
+import Observation
 import SwiftUI
+
+@MainActor @Observable
+final class ClassesModel {
+    var classes: [ClassSummary] = []
+    var loaded = false
+    var failed: String?
+
+    func load(_ session: Session) async {
+        do {
+            classes = try await session.api.classes().classes.sorted { $0.publishedAt > $1.publishedAt }
+            failed = nil
+        } catch {
+            failed = session.line(for: error, otherwise: "Classes could not load. Check your connection and pull down to try again.")
+        }
+        loaded = true
+    }
+}
 
 struct ClassesView: View {
     @Environment(Session.self) private var session
-    @State private var classes: [ClassSummary] = []
-    @State private var loaded = false
-    @State private var failed: String?
+    @State private var model = ClassesModel()
     @State private var filters = Filters()
     @State private var open: FilterGroup?
 
+    private var classes: [ClassSummary] { model.classes }
     private var shown: [ClassSummary] { classes.filter(filters.matches) }
     private var tags: [Filters.Tag] { filters.tags(in: classes) }
 
@@ -61,9 +78,9 @@ struct ClassesView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 0) {
-                    if let failed {
+                    if let failed = model.failed {
                         Text(failed).bodyText()
-                    } else if loaded && shown.isEmpty {
+                    } else if model.loaded && shown.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
                             Text(classes.isEmpty ? "No classes yet." : "No classes match these filters").cardName()
                             if !classes.isEmpty {
@@ -85,21 +102,11 @@ struct ClassesView: View {
             .padding(.horizontal, 16)
         }
         .screen("Classes")
-        .refreshable { await load() }
+        .refreshable { await model.load(session) }
         .sheet(item: $open) { group in
             FilterSheet(group: group, options: group.options(in: classes), filters: $filters)
         }
-        .task { await load() }
-    }
-
-    private func load() async {
-        do {
-            classes = try await session.api.classes().classes.sorted { $0.publishedAt > $1.publishedAt }
-            failed = nil
-        } catch {
-            failed = session.line(for: error, otherwise: "Classes could not load. Check your connection and pull down to try again.")
-        }
-        loaded = true
+        .task { await model.load(session) }
     }
 }
 

@@ -1,48 +1,15 @@
 import FloowKit
+import Observation
 import SwiftUI
 
-struct PracticeView: View {
-    @Environment(Session.self) private var session
-    @State private var saved: [ClassRow] = []
-    @State private var history: [ClassRow] = []
-    @State private var loaded = false
-    @State private var failed: String?
+@MainActor @Observable
+final class PracticeModel {
+    var saved: [ClassRow] = []
+    var history: [ClassRow] = []
+    var loaded = false
+    var failed: String?
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
-                Text("Your practice").pageTitle()
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Saved").sectionTitle()
-                    if loaded && saved.isEmpty {
-                        Text("No saved classes. Save a class from its page.").bodyText()
-                    } else {
-                        Rows(rows: saved)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("History").sectionTitle()
-                    if loaded && history.isEmpty {
-                        Text("No classes played yet.").bodyText()
-                    } else {
-                        Rows(rows: history)
-                    }
-                }
-                if let failed {
-                    Text(failed).bodyText()
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 24)
-            .padding(.bottom, 32)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .screen("Your practice")
-        .refreshable { await load() }
-        .task { await load() }
-    }
-
-    private func load() async {
+    func load(_ session: Session) async {
         do {
             async let practice = session.api.practice()
             async let library = session.api.classes()
@@ -60,6 +27,45 @@ struct PracticeView: View {
             failed = session.line(for: error, otherwise: "Your practice could not load. Check your connection and pull down to try again.")
         }
         loaded = true
+    }
+}
+
+struct PracticeView: View {
+    @Environment(Session.self) private var session
+    @State private var model = PracticeModel()
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 32) {
+                Text("Your practice").pageTitle()
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Saved").sectionTitle()
+                    if model.loaded && model.saved.isEmpty {
+                        Text("No saved classes. Save a class from its page.").bodyText()
+                    } else {
+                        Rows(rows: model.saved)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("History").sectionTitle()
+                    if model.loaded && model.history.isEmpty {
+                        Text("No classes played yet.").bodyText()
+                    } else {
+                        Rows(rows: model.history)
+                    }
+                }
+                if let failed = model.failed {
+                    Text(failed).bodyText()
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 24)
+            .padding(.bottom, 32)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .screen("Your practice")
+        .refreshable { await model.load(session) }
+        .task { await model.load(session) }
     }
 }
 

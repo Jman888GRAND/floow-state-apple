@@ -6,6 +6,12 @@ struct FloowPhoneApp: App {
 
     init() {
         Typeface.register()
+        #if DEBUG
+        // The UI tests' stand-in API, set up by Session.live: also several offline paths, and slow ones
+        let environment = ProcessInfo.processInfo.environment
+        for path in environment["FLOOW_OFFLINE"]?.split(separator: ",") ?? [] { FixtureAPI.offline(String(path)) }
+        for path in environment["FLOOW_SLOW"]?.split(separator: ",") ?? [] { FixtureAPI.slow(String(path)) }
+        #endif
     }
 
     var body: some Scene {

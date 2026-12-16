@@ -1,20 +1,40 @@
 import FloowKit
+import Observation
 import SwiftUI
 
-struct TodayView: View {
-    @Environment(Session.self) private var session
-    @State private var state = Shown.loading
-
-    enum Shown {
-        case loading, notActive, notMember, noClass
+@MainActor @Observable
+final class TodayModel {
+    enum Shown: Equatable {
+        case loading, notActive, noClass
+        case notMember(Me)
         case ready(ClassSummary)
         case failed(String)
     }
 
+    var state = Shown.loading
+
+    func load(_ session: Session) async {
+        do {
+            let me = try await session.api.me()
+            guard me.access else {
+                state = me.subscription == nil ? .notMember(me) : .notActive
+                return
+            }
+            state = try await session.api.today().class.map(Shown.ready) ?? .noClass
+        } catch {
+            state = .failed(session.line(for: error, otherwise: "Today could not load. Check your connection and pull down to try again."))
+        }
+    }
+}
+
+struct TodayView: View {
+    @Environment(Session.self) private var session
+    @State private var model = TodayModel()
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                switch state {
+                switch model.state {
                 case .loading:
                     EmptyView()
                 case .notActive:
@@ -50,25 +70,12 @@ struct TodayView: View {
         }
         .accessibilityIdentifier("today")
         .screen("Today")
-        .refreshable { await load() }
-        .task { await load() }
+        .refreshable { await model.load(session) }
+        .task { await model.load(session) }
     }
 
     private var browse: some View {
         Button("Browse all classes") { session.place = .classes }
             .buttonStyle(.textLink)
-    }
-
-    private func load() async {
-        do {
-            let me = try await session.api.me()
-            guard me.access else {
-                state = me.subscription == nil ? .notMember : .notActive
-                return
-            }
-            state = try await session.api.today().class.map(Shown.ready) ?? .noClass
-        } catch {
-            state = .failed(session.line(for: error, otherwise: "Today could not load. Check your connection and pull down to try again."))
-        }
     }
 }

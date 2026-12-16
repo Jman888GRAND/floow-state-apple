@@ -1,22 +1,83 @@
 import FloowKit
+import Observation
 import SwiftUI
+
+/// The class page's class, account and saved state.
+@MainActor @Observable
+final class ClassPageModel {
+    let id: String
+    var detail: ClassDetail?
+    var saved = false
+    var saving = false
+    var loadError: String?
+    var saveError: String?
+    /// From the account: only members get Play, and the demo account cannot save
+    var me: Me?
+    var access: Bool { me?.access ?? false }
+    var demo: Bool { me?.isDemo ?? false }
+
+    init(id: String) {
+        self.id = id
+    }
+
+    func load(_ session: Session, player: PlayerModel?) async {
+        do {
+            async let detail = session.api.classDetail(id: id)
+            async let practice = session.api.practice()
+            async let progress = session.api.progress(classId: id)
+            async let account = session.api.me()
+            let (loaded, mine, place, me) = try await (detail, practice, progress, account)
+            self.me = me
+            self.detail = loaded
+            saved = mine.saved.contains(id)
+            player?.title = loaded.title
+            player?.restore(place)
+            loadError = nil
+        } catch {
+            loadError = session.line(for: error, Lines.shared,
+                                     otherwise: "This class could not load. Check your connection and pull down to try again.")
+        }
+    }
+
+    func toggleSave(_ session: Session) async {
+        let wasSaved = saved
+        saveError = nil
+        saving = true
+        defer { saving = false }
+        do {
+            if wasSaved {
+                saved = try await session.api.unsave(classId: id).saved
+            } else {
+                saved = try await session.api.save(classId: id).saved
+            }
+        } catch {
+            saveError = session.line(
+                for: error, Lines.with(["demo_account": "This is the demo account, so it cannot save classes."]),
+                otherwise: wasSaved ? "This class could not be removed from your saved classes. Try again."
+                    : "This class could not be saved. Try again.")
+        }
+    }
+}
 
 struct ClassView: View {
     let id: String
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
-    @State private var detail: ClassDetail?
-    @State private var saved = false
-    @State private var saving = false
-    @State private var loadError: String?
-    @State private var saveError: String?
+    @State private var model: ClassPageModel
     @State private var message = MessageModel()
     @State private var writing = false
     @State private var player: PlayerModel?
-    /// From the account: only members get Play, and the demo account cannot save
-    @State private var access = false
-    @State private var demo = false
+
+    init(id: String) {
+        self.id = id
+        _model = State(initialValue: ClassPageModel(id: id))
+    }
+
+    private var detail: ClassDetail? { model.detail }
+    private var saved: Bool { model.saved }
+    private var access: Bool { model.access }
+    private var demo: Bool { model.demo }
 
     // A ZStack, not a Group: a Group would hand onDisappear to the page, which goes when the player opens
     var body: some View {
@@ -34,14 +95,14 @@ struct ClassView: View {
                     page(proxy)
                 }
                 .screen(detail?.title ?? "Class")
-                .refreshable { await load() }
+                .refreshable { await model.load(session, player: player) }
             }
         }
         // One modifier whose value only changes with the screen: one inside each branch kept the end screen redrawing
         .toolbar((player?.screen ?? .before) == .before ? .automatic : .hidden, for: .navigationBar, .tabBar)
         .task {
             if player == nil { player = PlayerModel(classId: id, session: session) }
-            await load()
+            await model.load(session, player: player)
         }
         .onDisappear { player?.close() }
         .onChange(of: phase) { _, now in
@@ -85,7 +146,7 @@ struct ClassView: View {
                             .buttonStyle(.secondary)
                             .disabled(player.busy)
                         }
-                        Button { Task { await toggleSave() } } label: {
+                        Button { Task { await model.toggleSave(session) } } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: saved ? "bookmark.fill" : "bookmark").accessibilityHidden(true)
                                 Text(saved ? "Saved" : "Save")
@@ -93,7 +154,7 @@ struct ClassView: View {
                             .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.secondary)
-                        .disabled(saving || demo)
+                        .disabled(model.saving || demo)
                         .accessibilityAddTraits(saved ? .isSelected : [])
                     }
                     if !access {
@@ -104,7 +165,7 @@ struct ClassView: View {
                         Text("Resume from \(Format.clock(resume))").smallText()
                     }
                 }
-                if let line = player?.error ?? saveError ?? loadError {
+                if let line = player?.error ?? model.saveError ?? model.loadError {
                     Text(line).smallText()
                 }
                 if detail != nil {
@@ -160,42 +221,4 @@ struct ClassView: View {
         .overlay(alignment: .bottom) { Hairline() }
     }
 
-    private func load() async {
-        do {
-            async let detail = session.api.classDetail(id: id)
-            async let practice = session.api.practice()
-            async let progress = session.api.progress(classId: id)
-            async let account = session.api.me()
-            let (loaded, mine, place, me) = try await (detail, practice, progress, account)
-            access = me.access
-            demo = me.isDemo
-            self.detail = loaded
-            saved = mine.saved.contains(id)
-            player?.title = loaded.title
-            player?.restore(place)
-            loadError = nil
-        } catch {
-            loadError = session.line(for: error, Lines.shared,
-                                     otherwise: "This class could not load. Check your connection and pull down to try again.")
-        }
-    }
-
-    private func toggleSave() async {
-        let wasSaved = saved
-        saveError = nil
-        saving = true
-        defer { saving = false }
-        do {
-            if wasSaved {
-                saved = try await session.api.unsave(classId: id).saved
-            } else {
-                saved = try await session.api.save(classId: id).saved
-            }
-        } catch {
-            saveError = session.line(
-                for: error, Lines.with(["demo_account": "This is the demo account, so it cannot save classes."]),
-                otherwise: wasSaved ? "This class could not be removed from your saved classes. Try again."
-                    : "This class could not be saved. Try again.")
-        }
-    }
 }
