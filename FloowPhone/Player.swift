@@ -42,6 +42,8 @@ final class PlayerModel {
     @ObservationIgnored private var restartReporter = false
     @ObservationIgnored private var restored = false
     @ObservationIgnored private var airPlayCounted = false
+    /// AirPlay showed the class's player, still muted: it plays only if it still shows there once its stream is ready
+    @ObservationIgnored private var airPlayStart = false
     /// A load on the TV is out: nothing plays or reports here meanwhile
     @ObservationIgnored private var castLoading = false
     /// The play ID this page put on the TV
@@ -96,6 +98,9 @@ final class PlayerModel {
         // The stream in hand plays on while its grant has time left; otherwise a new one
         if let grant, grant.expiresAt > now() + 60_000, let item = video.player?.currentItem, item.status != .failed {
             _ = attempt()
+            // Played here now, whatever an AirPlay start left
+            airPlayStart = false
+            video.player?.isMuted = false
             watching = .local
             screen = .room
             begin()
@@ -198,15 +203,30 @@ final class PlayerModel {
             return
         }
         startAt = nil
-        seek(player, to: resumeMs)
-        player.play()
+        start(player, at: resumeMs)
     }
 
     /// The stream is ready to play
     func ready() {
         guard let at = startAt, watching == .local, let player = video.player else { return }
         startAt = nil
-        seek(player, to: at)
+        start(player, at: at)
+    }
+
+    private func start(_ player: AVPlayer, at ms: Int) {
+        if airPlayStart {
+            airPlayStart = false
+            // The TV went while the stream got ready: nothing plays here
+            guard AirPlay.link.showing(player) else {
+                _ = attempt()
+                watching = .none
+                screen = .before
+                discard()
+                return
+            }
+            player.isMuted = false
+        }
+        seek(player, to: ms)
         player.play()
     }
 
@@ -355,7 +375,7 @@ final class PlayerModel {
             _ = attempt()
             endTv()
         case .position(let ms):
-            if watching == .tv { resumeMs = ms }
+            if watching == .tv, onTv { resumeMs = ms }
         case .playing:
             break
         case .finished:
@@ -396,15 +416,17 @@ final class PlayerModel {
                 contentID: granted.playId, title: title, startMs: from, autoplay: true,
                 customData: ["play_id": granted.playId, "report_credential": granted.reportCredential,
                              "playback_id": granted.playbackId, "playback_token": granted.playbackToken]))
-            // Loaded: the class is on the TV even if the member closed the player meanwhile
-            guard link == castLink, let tv = session.tv, tv.generation == generation else { return }
+            // Loaded: the class is on the TV, and the bar and remote show it, even if the member closed the player or
+            // opened another page meanwhile
+            guard let tv = session.tv, tv.generation == generation else { return }
+            tv.loaded(self, playId: granted.playId, at: from)
+            castStart(.chromecast)
+            guard link == castLink else { return }
             hold()
             video.player?.pause()
             watching = .tv
             tvPlayId = granted.playId
             tvName = cast.device
-            tv.loaded(classId: classId, title: title, playId: granted.playId, at: from)
-            castStart(.chromecast)
             if live(attempt) { screen = .room }
         } catch {
             guard live(attempt), link == castLink, signedIn(generation) else { return }
@@ -490,18 +512,26 @@ final class PlayerModel {
         let current = attempt()
         busy = true
         defer { busy = false }
+        // As the class's player has it, so the check clip can go to AirPlay the first time too
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         guard await AirPlay.link.preflight(), live(current) else { return false }
         do {
             let granted = try await usableGrant(nil)
             guard live(current) else { return false }
+            // From the player: the class stops here, keeping its place
+            pauseHere()
             load(granted)
             guard let player = video.player else { return false }
             player.isMuted = true
             guard await AirPlay.link.confirm(player), live(current) else {
-                if video.player === player { discard() }
+                if video.player === player {
+                    watching = .none
+                    screen = .before
+                    discard()
+                }
                 return false
             }
-            player.isMuted = false
+            airPlayStart = true
             watching = .local
             screen = .room
             externalPlayback(true)
@@ -517,6 +547,7 @@ final class PlayerModel {
 
     /// A stream that never showed on the TV goes unplayed: nothing reports it and nothing plays here.
     private func discard() {
+        airPlayStart = false
         watchers = []
         reporter?.stop()
         reporter = nil

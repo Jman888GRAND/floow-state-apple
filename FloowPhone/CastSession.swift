@@ -63,9 +63,14 @@ final class CastSession {
         before?.castEvent(.released)
     }
 
-    func loaded(classId: String, title: String, playId: String, at ms: Int) {
-        self.classId = classId
-        self.title = title
+    /// `loader`'s class is on the TV. A page that took the TV from the bar while the load was out lets it go.
+    func loaded(_ loader: PlayerModel, playId: String, at ms: Int) {
+        if let before = page, before !== loader {
+            page = nil
+            before.castEvent(.released)
+        }
+        classId = loader.classId
+        title = loader.title
         self.playId = playId
         tvName = link?.device
         positionMs = ms
@@ -164,8 +169,10 @@ protocol AirPlayLink: AnyObject {
     func detect(_ on: Bool)
     /// Whether AirPlay shows video, judged by a paused, muted black clip that asks nothing of the API
     func preflight() async -> Bool
-    /// Whether this player shows on the AirPlay TV
+    /// Whether this player shows on the AirPlay TV, waiting while AirPlay joins
     func confirm(_ player: AVPlayer) async -> Bool
+    /// Whether this player shows on the AirPlay TV now
+    func showing(_ player: AVPlayer) -> Bool
 }
 
 enum AirPlay {
@@ -205,11 +212,16 @@ final class SystemAirPlay: AirPlayLink {
 
     func preflight() async -> Bool {
         guard let clip = await BlackClip.url() else { return false }
+        defer { try? FileManager.default.removeItem(at: clip) }
         let player = AVPlayer(url: clip)
         player.isMuted = true
         let shown = await confirm(player)
         player.replaceCurrentItem(with: nil)
         return shown
+    }
+
+    func showing(_ player: AVPlayer) -> Bool {
+        player.isExternalPlaybackActive
     }
 
     func confirm(_ player: AVPlayer) async -> Bool {
@@ -228,16 +240,17 @@ final class SystemAirPlay: AirPlayLink {
     }
 }
 
-/// A one-second black clip made on the phone, for the AirPlay check: no people, no brand, no network.
+/// A one-second black clip made on the phone, for the AirPlay check: no people, no brand, no network. Each check gets
+/// its own file, which the caller deletes, so a clip left half-written is never played.
 enum BlackClip {
     static func url() async -> URL? {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("airplay-check.mov")
-        if FileManager.default.fileExists(atPath: url.path) { return url }
-        return await write(url) ? url : nil
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("airplay-check-\(UUID().uuidString).mov")
+        if await write(url) { return url }
+        try? FileManager.default.removeItem(at: url)
+        return nil
     }
 
     private static func write(_ url: URL) async -> Bool {
-        try? FileManager.default.removeItem(at: url)
         let size = 64
         guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mov) else { return false }
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [

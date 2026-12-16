@@ -589,6 +589,10 @@ final class FixtureAirPlay: AirPlayLink {
         rateWhenChecked = player.rate
         return classShows
     }
+
+    func showing(_ player: AVPlayer) -> Bool {
+        classShows
+    }
 }
 
 /// The keyboard's top edge as the system tells the app, predictive bar included, for the UI tests to measure against.

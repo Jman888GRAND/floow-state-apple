@@ -98,7 +98,9 @@ struct ClassView: View {
         ZStack {
             switch player?.screen {
             case .room? where player?.watching != .tv:
-                if let player { PlayerRoom(model: player, canCast: session.cast != nil) }
+                if let player {
+                    PlayerRoom(model: player, canCast: session.cast != nil || AirPlay.link.available) { chooseTv(player) }
+                }
             case .end?:
                 EndScreen(next: player?.next) {
                     player?.done()
@@ -154,6 +156,11 @@ struct ClassView: View {
 
     private func coverBar(_ on: Bool) {
         if let player { session.tv?.cover(player, on) }
+    }
+
+    /// Play on TV, on the class page and in the player: an AirPlay TV the phone already plays to, otherwise Choose a TV
+    private func chooseTv(_ player: PlayerModel) {
+        Task { if await player.chooseTv() { choosingTv = true } }
     }
 
     private func playPicked() {
@@ -213,9 +220,7 @@ struct ClassView: View {
                     let buttons = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
                     buttons {
                         if let player, access, player.watching != .tv, session.cast != nil || AirPlay.link.available {
-                            Button {
-                                Task { if await player.chooseTv() { choosingTv = true } }
-                            } label: {
+                            Button { chooseTv(player) } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: "tv").accessibilityHidden(true)
                                     Text("Play on TV")

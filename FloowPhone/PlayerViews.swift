@@ -6,6 +6,8 @@ import SwiftUI
 struct PlayerRoom: View {
     let model: PlayerModel
     let canCast: Bool
+    /// The class page's own Play on TV, with its Choose a TV sheet
+    let playOnTv: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -18,7 +20,7 @@ struct PlayerRoom: View {
                     .frame(maxWidth: .infinity)
                     .accessibilityAddTraits(.isHeader)
                 if canCast {
-                    RoomButton(symbol: "tv", label: "Play on TV") { model.playOnTv() }
+                    RoomButton(symbol: "tv", label: "Play on TV", action: playOnTv)
                         .disabled(model.busy)
                 } else {
                     Color.clear.frame(width: 48, height: 48)
@@ -75,6 +77,7 @@ struct TvRemote: View {
     let lengthMs: Int?
     let stop: () -> Void
     @State private var level = 1.0
+    @State private var dragging = false
 
     var body: some View {
         VStack(spacing: 24) {
@@ -98,13 +101,17 @@ struct TvRemote: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text("TV volume").fieldLabel().accessibilityHidden(true)
-                Slider(value: $level, in: 0...1)
-                    .tint(Palette.ink)
-                    .accessibilityLabel("TV volume")
+                // One volume command when a drag ends; VoiceOver's steps each send one
+                Slider(value: $level, in: 0...1) { editing in
+                    dragging = editing
+                    if !editing { setVolume() }
+                }
+                .tint(Palette.ink)
+                .accessibilityLabel("TV volume")
             }
             .onAppear { level = Double(tv.volume) }
-            .onChange(of: level) { _, now in
-                if Float(now) != tv.volume { tv.setVolume(Float(now)) }
+            .onChange(of: level) {
+                if !dragging { setVolume() }
             }
             Button(action: stop) {
                 Text("Stop playing on TV").frame(maxWidth: .infinity)
@@ -112,6 +119,10 @@ struct TvRemote: View {
             .buttonStyle(.secondary)
         }
         .padding(.vertical, 8)
+    }
+
+    private func setVolume() {
+        if Float(level) != tv.volume { tv.setVolume(Float(level)) }
     }
 }
 
