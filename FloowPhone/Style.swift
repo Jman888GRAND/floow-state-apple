@@ -126,7 +126,7 @@ struct Thumb: View {
         Palette.shade
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
             .overlay {
-                AsyncImage(url: url) { image in
+                AsyncImage(url: nil) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
                     Color.clear
