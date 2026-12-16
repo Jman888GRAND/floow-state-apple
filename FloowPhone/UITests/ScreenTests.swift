@@ -792,7 +792,8 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Play on Living room"].exists)
         // Closed without a choice: the class stays here and nothing goes to the TV
-        title.swipeDown(velocity: .fast)
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.99)))
         XCTAssertTrue(title.waitForNonExistence(timeout: 5))
         XCTAssertTrue(element(app, "player-room").exists)
         XCTAssertFalse(app.staticTexts["Playing on Living room"].exists)
