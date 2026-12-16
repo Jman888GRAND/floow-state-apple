@@ -743,6 +743,12 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(app.buttons["Continue"].exists)
         XCTAssertFalse(app.buttons["Start from the beginning"].exists)
         XCTAssertFalse(element(app, "cast-bar").exists)
+        // The shot shows the volume, which sits below the first screen
+        let stop = app.buttons["Stop playing on TV"]
+        for _ in 0..<6 where !stop.isHittable {
+            element(app, "class-page").swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(app.sliders["TV volume"].isHittable, "TV volume never came on screen")
         try check(app, "35 TV remote")
 
         app.tabBars.buttons["Classes"].tap()
