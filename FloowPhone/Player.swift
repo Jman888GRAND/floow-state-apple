@@ -533,6 +533,6 @@ final class PlayerModel {
         return session.line(for: error, Lines.with([
             "deleting": "This account is being deleted, so classes cannot play.",
             "mux_unavailable": "This class won't play right now. Try again in a few minutes.",
-        ]), otherwise: "This class could not start. Check your connection and try again.")
+        ]), otherwise: "This class could not play. Check your connection and try again.")
     }
 }

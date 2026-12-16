@@ -124,7 +124,7 @@ extension PhoneTests {
         FixtureAPI.offline("/api/me")
         let model = PlayerModel(classId: "c-bi-1", session: session)
         await model.play()
-        #expect(model.error == "This class could not start. Check your connection and try again.")
+        #expect(model.error == "This class could not play. Check your connection and try again.")
         #expect(model.video.player == nil)
     }
 
@@ -315,7 +315,7 @@ extension PhoneTests {
         #expect(model.screen == .before)
         #expect(model.watching == .none)
         #expect(model.resumeMs == 754_000)
-        #expect(model.error == "This class could not start. Check your connection and try again.")
+        #expect(model.error == "This class could not play. Check your connection and try again.")
     }
 
     @Test func stopSendsStopAndTheAppReportsAgainOnlyOnceItPlaysHere() async throws {
@@ -391,7 +391,7 @@ extension PhoneTests {
         model.playOnTv()
         cast.connect("Living room")
         try await until { model.error != nil }
-        #expect(model.error == "This class could not start. Check your connection and try again.")
+        #expect(model.error == "This class could not play. Check your connection and try again.")
         #expect(grants("c-bi-1").count == 2)
         #expect(cast.loads.isEmpty)
         #expect(cast.detaches == 1)
