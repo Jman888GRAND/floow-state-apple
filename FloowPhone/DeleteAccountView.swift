@@ -39,6 +39,10 @@ final class DeleteAccountModel {
         canDelete = true
     }
 
+    func stopsPayments(_ me: Me) -> Bool {
+        true
+    }
+
     func delete(_ session: Session, me: Me) async {
         errorLine = nil
         busy = true
@@ -75,7 +79,9 @@ struct DeleteAccountView: View {
                 Choice(title: "Delete") {
                     Text("Deleting ends your access at once and deletes your account and class history. It cannot be undone.")
                         .bodyText()
-                    Text("Deleting also stops your payments.").bodyText()
+                    if model.stopsPayments(me) {
+                        Text("Deleting also stops your payments.").bodyText()
+                    }
                     Button("Delete my account") { Task { await model.delete(session, me: me) } }
                         .buttonStyle(.secondary)
                         .disabled(model.busy || !model.canDelete)

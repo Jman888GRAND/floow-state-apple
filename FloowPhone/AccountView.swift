@@ -8,6 +8,7 @@ final class AccountModel {
     var devices: [Device] = []
     var loadError: String?
     var devicesError: String?
+    var signOutError: String?
     var busy = false
 
     var planLines: [String] {

@@ -692,6 +692,12 @@ final class ScreenTests: XCTestCase {
         assertFullWidth(app, tv, "Play on TV")
         assertFullWidth(app, save, "Save")
         XCTAssertLessThanOrEqual(tv.frame.maxY, save.frame.minY, "Play on TV is not above Save")
+        // The shot shows the buttons, which large text pushes below the first screen
+        for _ in 0..<6 where !save.isHittable {
+            element(app, "class-page").swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(save.isHittable, "Save never came on screen")
+        XCTAssertTrue(tv.isHittable, "Play on TV is not on screen with Save")
         try check(app, "21a Class buttons at accessibility XL")
     }
 }

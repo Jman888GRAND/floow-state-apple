@@ -813,8 +813,15 @@ struct PhoneTests {
         await model.signOut(device: web, session)
         FixtureAPI.offline("/api/account/devices/s-tv")
         await model.signOut(device: tv, session)
-        #expect(model.devicesError == Lines.generic)
+        // A failed sign-out is a plain line: Try again in the box would only reload the list
+        #expect(model.signOutError == Lines.generic)
+        #expect(model.devicesError == nil)
         #expect(spoken.lines == ["Web browser is signed out.", "Something went wrong. Please try again."])
+
+        // The list itself failing to come back is a load failure, in the box
+        FixtureAPI.offline("/api/account/devices")
+        await model.signOut(device: tv, session)
+        #expect(model.devicesError == "Your devices could not load. Check your connection and try again.")
         expectReaderSafe(spoken.lines)
     }
 
@@ -832,6 +839,9 @@ struct PhoneTests {
                                  "This is the demo account, so it cannot be changed."])
         expectReaderSafe(spoken.lines)
     }
+
+    private static let stepUpWrongCode =
+        "That code is not right or has expired. Check the latest email, or choose Not now and start again for a new code."
 
     private static let stepUpTooManyTries =
         "Too many wrong codes. Choose Not now and start again for a new code. If that one does not work either, try again in an hour."
@@ -859,7 +869,7 @@ struct PhoneTests {
 
         session.stepUp.code = "000000"
         await session.stepUp.confirm(session)
-        #expect(session.stepUp.errorLine == "That code is not right or has expired. Check the latest email, or send a new code.")
+        #expect(session.stepUp.errorLine == Self.stepUpWrongCode)
         FixtureAPI.codeLimit(.locked)
         await session.stepUp.confirm(session)
         // The sheet has no Send a new code: a new code comes from starting again
@@ -871,7 +881,7 @@ struct PhoneTests {
 
         #expect(spoken.lines == [
             "We sent a code to member@example.com. Enter it to carry on.",
-            "That code is not right or has expired. Check the latest email, or send a new code.",
+            Self.stepUpWrongCode,
             Self.stepUpTooManyTries,
         ])
         expectReaderSafe(spoken.lines)
@@ -911,6 +921,78 @@ struct PhoneTests {
         FixtureAPI.online("/api/me")
         await today.retry(session)
         #expect(today.state == .ready(FixtureAPI.classList[0]))
+    }
+
+    /// Waits until the stand-in API has been asked for `path`.
+    private func asked(_ path: String) async throws {
+        for _ in 0..<500 where !FixtureAPI.requests.contains(where: { $0.path == path }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(FixtureAPI.requests.contains { $0.path == path })
+    }
+
+    /// Leaving a page cancels its load: that is no failure, so nothing is shown or said.
+    @Test func aCancelledLoadShowsAndSaysNothing() async throws {
+        let (spoken, stop) = listen()
+        defer { stop() }
+        let session = Session.fixture(.member, token: "tok")
+
+        let today = TodayModel()
+        FixtureAPI.hold("/api/me")
+        FixtureAPI.offline("/api/me")
+        let todayLoad = Task { await today.load(session) }
+        try await asked("/api/me")
+        todayLoad.cancel()
+        FixtureAPI.release("/api/me")
+        await todayLoad.value
+        #expect(today.state == .loading)
+
+        let classes = ClassesModel()
+        FixtureAPI.hold("/api/classes")
+        FixtureAPI.offline("/api/classes")
+        let classesLoad = Task { await classes.load(session) }
+        try await asked("/api/classes")
+        classesLoad.cancel()
+        FixtureAPI.release("/api/classes")
+        await classesLoad.value
+        #expect(classes.failed == nil)
+
+        let delete = DeleteAccountModel()
+        FixtureAPI.hold("/api/account/delete")
+        FixtureAPI.offline("/api/account/delete")
+        let preview = Task { await delete.preview(session) }
+        try await asked("/api/account/delete")
+        preview.cancel()
+        FixtureAPI.release("/api/account/delete")
+        await preview.value
+        #expect(!delete.previewFailed)
+        #expect(delete.previewLines.isEmpty)
+
+        #expect(spoken.lines.isEmpty)
+    }
+
+    /// "Deleting also stops your payments." only where there are payments to stop.
+    @Test func deletingSaysPaymentsStopOnlyWhenThereArePayments() async throws {
+        func me(_ status: String?) throws -> Me {
+            let sub = status.map { #"{"status":"\#($0)","plan":"monthly","currency":"AUD","amount":3800,"paid_through":null,"trial_ends_at":1799928000000,"grace_until":null,"pause_starts_at":null,"pause_resumes_at":null,"pending_plan":null,"pending_plan_from":null,"lines":[]}"# } ?? "null"
+            let json = #"{"id":"m-1","email":"member@example.com","email_verified":true,"apple_linked":false,"status":"active","is_demo":false,"access":true,"subscription":\#(sub)}"#
+            return try JSONDecoder().decode(Me.self, from: Data(json.utf8))
+        }
+        // Paid time left: the member pays
+        let paying = DeleteAccountModel()
+        await paying.preview(Session.fixture(.member, token: "tok"))
+        #expect(paying.stopsPayments(try me("active")))
+
+        // No paid time: complimentary, ended, or no membership
+        let demo = DeleteAccountModel()
+        await demo.preview(Session.fixture(.demo, token: "tok"))
+        #expect(!demo.stopsPayments(try me("comp")))
+        let ended = DeleteAccountModel()
+        await ended.preview(Session.fixture(.lapsed, token: "tok"))
+        #expect(!ended.stopsPayments(try me("ended")))
+        #expect(!ended.stopsPayments(try me(nil)))
+        // A trial is paid for once it ends
+        #expect(ended.stopsPayments(try me("trialing")))
     }
 
     // MARK: Screens
