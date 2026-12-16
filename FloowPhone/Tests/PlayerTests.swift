@@ -738,4 +738,403 @@ extension PhoneTests {
         #expect(model.screen == .before)
         #expect(model.video.player?.rate == 0)
     }
+
+    // MARK: Continue
+
+    @Test func theClassPageCarriesOnFromASavedPlaceOrStartsFromTheBeginning() async throws {
+        let (finished, _, _) = try await makePlayer("c-strength-1")
+        #expect(!finished.canContinue)
+        let (fresh, _, _) = try await makePlayer("c-bi-2")
+        #expect(!fresh.canContinue)
+
+        let (model, _, _) = try await makePlayer("c-bi-1")
+        #expect(model.canContinue)
+        await model.playFromStart()
+        #expect(model.resumeMs == 0)
+        #expect(model.startAt == 0)
+        #expect(model.screen == .room)
+        #expect(model.watching == .local)
+        #expect(grants("c-bi-1").count == 1)
+        #expect(!model.canContinue)
+    }
+
+    // MARK: Choose a TV
+
+    @Test func chooseATVOffersChromecastWithNoTVsFoundAndStartsLookingWhenItOpens() async throws {
+        let cast = FixtureCast()
+        let (model, _, session) = try await makePlayer("c-bi-1", cast: cast)
+        let tv = try #require(session.tv)
+        #expect(tv.rows(airPlay: false) == [.chromecast])
+        #expect(tv.rows(airPlay: true) == [.airPlay, .chromecast])
+        tv.choosing()
+        #expect(cast.discoveries == 1)
+        // No TV connected: Google's picker, which keeps looking
+        model.playOnTv()
+        #expect(cast.chosen == 1)
+        #expect(grants("c-bi-1").isEmpty)
+        cast.connect("Living room")
+        try await until { model.watching == .tv }
+        #expect(tv.rows(airPlay: true) == [.airPlay, .playOn("Living room")])
+
+        // A build without our receiver's app ID
+        let without = Session.fixture(.member, token: "tok")
+        #expect(without.tv?.rows(airPlay: true) == [.airPlay])
+        #expect(without.tv?.rows(airPlay: false) == [])
+    }
+
+    // MARK: The remote and the bar
+
+    @Test func theRemotePlaysPausesAndSkipsOnlyTheClassThisPhonePutOnTheTV() async throws {
+        let cast = FixtureCast()
+        let (model, _, session) = try await makePlayer("c-bi-1", cast: cast)
+        model.playOnTv()
+        cast.connect("Living room")
+        try await until { model.watching == .tv }
+        let tv = try #require(session.tv)
+        #expect(tv.classId == "c-bi-1")
+        #expect(tv.title == "Morning flow")
+        #expect(tv.tvName == "Living room")
+        #expect(tv.playing)
+
+        tv.togglePlay()
+        #expect(!tv.playing)
+        tv.togglePlay()
+        #expect(tv.playing)
+        cast.send(.position(800_000))
+        #expect(tv.positionMs == 800_000)
+        tv.skip(-15_000)
+        tv.skip(15_000)
+        #expect(cast.sent == [
+            .init(control: .pause, media: "play.c-bi-1"), .init(control: .play, media: "play.c-bi-1"),
+            .init(control: .seek(785_000), media: "play.c-bi-1"), .init(control: .seek(800_000), media: "play.c-bi-1"),
+        ])
+
+        // Another phone puts its own class on: nothing more goes to the TV
+        cast.otherSenderLoads("play.someone-else")
+        tv.togglePlay()
+        tv.skip(15_000)
+        #expect(cast.sent.count == 4)
+        #expect(cast.receiving == "play.someone-else")
+    }
+
+    @Test func theTVVolumeSetsTheReceiversVolumeOnlyForOurClass() async throws {
+        let cast = FixtureCast()
+        let (model, _, session) = try await makePlayer("c-bi-1", cast: cast)
+        model.playOnTv()
+        cast.connect("Living room")
+        try await until { model.watching == .tv }
+        let tv = try #require(session.tv)
+        #expect(tv.volume == 0.5)
+        tv.setVolume(0.3)
+        #expect(cast.sent == [.init(control: .volume(0.3), media: "play.c-bi-1")])
+        #expect(cast.volume == 0.3)
+        #expect(tv.volume == 0.3)
+
+        cast.otherSenderLoads("play.someone-else")
+        tv.setVolume(0.8)
+        #expect(cast.sent.count == 1)
+        #expect(cast.volume == 0.3)
+    }
+
+    @Test func theBarOpensTheClassOnTheTVWithItsRemote() async throws {
+        let cast = FixtureCast()
+        let (first, _, session) = try await makePlayer("c-bi-1", cast: cast)
+        first.playOnTv()
+        cast.connect("Living room")
+        try await until { first.watching == .tv }
+        let tv = try #require(session.tv)
+        #expect(tv.classId == "c-bi-1")
+        #expect(tv.covering.isEmpty)
+
+        // The bar opens a new page for the class, which follows the TV
+        let opened = PlayerModel(classId: "c-bi-1", session: session)
+        opened.follow()
+        #expect(opened.watching == .tv)
+        #expect(opened.tvName == "Living room")
+        #expect(first.watching == .none)
+        // The page with the remote hides the bar
+        tv.cover(opened, true)
+        #expect(!tv.covering.isEmpty)
+        tv.cover(opened, false)
+        #expect(tv.covering.isEmpty)
+        // Another class's page does not follow it
+        let other = PlayerModel(classId: "c-bi-2", session: session)
+        other.follow()
+        #expect(other.watching == .none)
+
+        opened.stopTv()
+        #expect(cast.stops == 1)
+        #expect(tv.classId == nil)
+        #expect(opened.watching == .none)
+    }
+
+    @Test func anotherPhoneTakingTheTVSaysSoAndLeavesItAlone() async throws {
+        let cast = FixtureCast()
+        let (model, _, session) = try await makePlayer("c-bi-1", cast: cast)
+        model.playOnTv()
+        cast.connect("Living room")
+        try await until { model.watching == .tv }
+        cast.otherSenderTakesOver("play.someone-else")
+        #expect(model.error == "The TV is playing something else.")
+        #expect(model.watching == .none)
+        #expect(model.screen == .before)
+        #expect(session.tv?.classId == nil)
+        #expect(cast.detaches == 1)
+        #expect(cast.stops == 0)
+        #expect(cast.receiving == "play.someone-else")
+    }
+
+    // MARK: One sign-in's TV
+
+    private func onTv(_ classId: String, _ session: Session, _ cast: FixtureCast) async throws -> PlayerModel {
+        let model = PlayerModel(classId: classId, session: session)
+        model.title = FixtureAPI.classes.first { $0.id == classId }?.title ?? ""
+        model.playOnTv()
+        try await until { model.watching == .tv }
+        return model
+    }
+
+    /// Nothing of a class an earlier sign-in left on the TV reaches this one: no bar, no remote, no command, no dialog.
+    private func expectNothingInherited(_ session: Session, _ cast: FixtureCast, playing media: String) throws {
+        let tv = try #require(session.tv)
+        #expect(tv.classId == nil)
+        #expect(tv.rows(airPlay: false) == [.playOn("Living room")])
+        let page = PlayerModel(classId: "c-bi-1", session: session)
+        page.follow()
+        #expect(page.watching == .none)
+        tv.togglePlay()
+        tv.skip(15_000)
+        tv.setVolume(0.1)
+        tv.stop()
+        #expect(cast.sent.isEmpty)
+        #expect(cast.stops == 0)
+        #expect(cast.chosen == 0)
+        #expect(cast.receiving == media)
+    }
+
+    /// Choosing "Play on Living room" loads this member's class with their own grant, without Google's dialog.
+    private func expectOneLoad(_ session: Session, _ cast: FixtureCast, token: String) async throws {
+        let before = cast.loads.count
+        let page = try await onTv("c-bi-2", session, cast)
+        #expect(page.watching == .tv)
+        #expect(cast.chosen == 0)
+        #expect(cast.loads.count == before + 1)
+        #expect(cast.loads.last?.contentID == "play.c-bi-2")
+        #expect(grants("c-bi-2").map(\.authorization) == ["Bearer \(token)"])
+        #expect(session.tv?.classId == "c-bi-2")
+    }
+
+    @Test func memberBGetsNothingOfTheClassMemberALeftOnTheTV() async throws {
+        let cast = FixtureCast()
+        let session = Session.fixture(.member, token: "tok-a", cast: cast)
+        cast.connect("Living room")
+        let a = try await onTv("c-bi-1", session, cast)
+        let first = try #require(session.tv)
+        session.signedOut()
+        // The TV is let go, never stopped
+        #expect(session.tv == nil)
+        #expect(cast.detaches == 1)
+        #expect(cast.stops == 0)
+        #expect(cast.device == "Living room")
+        #expect(a.watching == .none)
+
+        try session.tokens.write("tok-b")
+        session.didSignIn()
+        #expect(session.tv?.generation != first.generation)
+        try expectNothingInherited(session, cast, playing: "play.c-bi-1")
+        try await expectOneLoad(session, cast, token: "tok-b")
+    }
+
+    @Test func aLateAnswerToMemberAsLoadDoesNothingForMemberB() async throws {
+        let cast = FixtureCast()
+        let session = Session.fixture(.member, token: "tok-a", cast: cast)
+        cast.connect("Living room")
+        let a = PlayerModel(classId: "c-bi-1", session: session)
+        a.title = "Morning flow"
+        cast.holdLoads = true
+        a.playOnTv()
+        try await until { cast.loads.count == 1 }
+        session.signedOut()
+        try session.tokens.write("tok-b")
+        session.didSignIn()
+
+        // A's load completes after B signed in, and the TV reports on it
+        cast.holdLoads = false
+        cast.finishLoad()
+        try await until { !a.busy }
+        cast.send(.position(900_000))
+        cast.send(.playing(false))
+        cast.send(.finished)
+        #expect(a.watching == .none)
+        #expect(session.tv?.positionMs == 0)
+        try expectNothingInherited(session, cast, playing: "play.c-bi-1")
+        try await expectOneLoad(session, cast, token: "tok-b")
+    }
+
+    @Test func aColdLaunchWithAStoredTokenTakesNoControlOfTheTV() async throws {
+        let cast = FixtureCast()
+        // Google's SDK joins the session from before, with a class still playing on the TV
+        cast.resume("Living room", playing: "play.c-bi-1")
+        let session = Session.fixture(.member, token: "tok", cast: cast)
+        let tv = try #require(session.tv)
+        #expect(cast.owner === tv)
+        try expectNothingInherited(session, cast, playing: "play.c-bi-1")
+        try await expectOneLoad(session, cast, token: "tok")
+    }
+
+    @Test func aRevokedSessionLetsTheTVGoWithoutStoppingIt() async throws {
+        let cast = FixtureCast()
+        let session = Session.fixture(.member, token: "tok", cast: cast)
+        cast.connect("Living room")
+        let page = try await onTv("c-bi-1", session, cast)
+        FixtureAPI.revoke("/api/practice")
+        var failure: (any Error)?
+        do {
+            _ = try await session.api.practice()
+        } catch {
+            failure = error
+        }
+        _ = session.line(for: try #require(failure), otherwise: Lines.generic)
+        #expect(!session.signedIn)
+        #expect(session.tv == nil)
+        #expect(page.watching == .none)
+        #expect(cast.detaches == 1)
+        #expect(cast.stops == 0)
+        #expect(cast.device == "Living room")
+        #expect(cast.receiving == "play.c-bi-1")
+    }
+
+    @Test func deletingTheAccountLetsTheTVGoWithoutStoppingIt() async throws {
+        let cast = FixtureCast()
+        let session = Session.fixture(.member, token: "tok", cast: cast)
+        cast.connect("Living room")
+        let page = try await onTv("c-bi-1", session, cast)
+        session.accountDeleted(emailed: false)
+        #expect(session.tv == nil)
+        #expect(page.watching == .none)
+        #expect(cast.detaches == 1)
+        #expect(cast.stops == 0)
+        #expect(cast.device == "Living room")
+        #expect(cast.receiving == "play.c-bi-1")
+    }
+
+    // MARK: AirPlay
+
+    private func makeAirPlayPlayer(_ airPlay: FixtureAirPlay) async throws -> (PlayerModel, TestClock) {
+        let session = Session.fixture(.member, token: "tok", airPlay: airPlay)
+        let clock = TestClock()
+        let model = PlayerModel(classId: "c-bi-1", session: session, now: { clock.ms },
+                                schedule: { _, tick in
+                                    clock.ticks.append(tick)
+                                    return {}
+                                })
+        model.title = "Morning flow"
+        model.restore(try await session.api.progress(classId: "c-bi-1"))
+        return (model, clock)
+    }
+
+    /// The class plays on the AirPlay TV: granted only once the check clip showed there, started only once its own
+    /// player shows there, paused and muted until then, and reported as any play here is.
+    private func expectStartedOnAirPlay(_ model: PlayerModel, _ clock: TestClock, _ airPlay: FixtureAirPlay) async throws {
+        #expect(airPlay.preflights == 1)
+        #expect(airPlay.playRequestsAtPreflight == 0)
+        #expect(grants("c-bi-1").count == 1)
+        #expect(json(grants("c-bi-1").first) == [:] as NSDictionary)
+        #expect(airPlay.mutedWhenChecked == true)
+        #expect(airPlay.rateWhenChecked == 0)
+        #expect(model.watching == .local)
+        #expect(model.screen == .room)
+        #expect(model.startAt == 754_000)
+        #expect(model.video.player?.isMuted == false)
+        try await until { castStarts().count == 1 }
+        #expect(castStarts().first == ["name": "cast_start", "props": ["class_id": "c-bi-1", "target": "airplay"]] as NSDictionary)
+        model.playerStatus(.playing)
+        clock.ms += 15_000
+        clock.tick()
+        try await until { reports("c-bi-1").count == 1 }
+    }
+
+    /// Nothing plays here or on the TV, and nothing reports
+    private func expectSilent(_ model: PlayerModel, grants count: Int) async throws {
+        #expect(grants("c-bi-1").count == count)
+        #expect(model.watching == .none)
+        #expect(model.screen == .before)
+        #expect(model.video.player?.currentItem == nil)
+        #expect((model.video.player?.rate ?? 0) == 0)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(reports("c-bi-1").isEmpty)
+        #expect(castStarts().isEmpty)
+    }
+
+    @Test func airPlayChosenInThePickerStartsOnTheTVWithoutPlayingHereFirst() async throws {
+        let airPlay = FixtureAirPlay()
+        let (model, clock) = try await makeAirPlayPlayer(airPlay)
+        #expect(await model.playOnAirPlay())
+        try await expectStartedOnAirPlay(model, clock, airPlay)
+    }
+
+    @Test func playOnTVGoesStraightToAnAirPlayTVAlreadyChosen() async throws {
+        let airPlay = FixtureAirPlay()
+        airPlay.audioRoute = true
+        let (model, clock) = try await makeAirPlayPlayer(airPlay)
+        // No Choose a TV sheet
+        #expect(await model.chooseTv() == false)
+        try await expectStartedOnAirPlay(model, clock, airPlay)
+    }
+
+    @Test func aCancelledAirPlayPickerAsksNothingOfTheAPI() async throws {
+        let airPlay = FixtureAirPlay()
+        airPlay.clipShows = false
+        let (model, _) = try await makeAirPlayPlayer(airPlay)
+        #expect(await model.playOnAirPlay() == false)
+        #expect(airPlay.preflights == 1)
+        #expect(model.video.player == nil)
+        try await expectSilent(model, grants: 0)
+    }
+
+    @Test func anAirPlaySpeakerLeavesThePhoneSilentAndOffersTheTVs() async throws {
+        let airPlay = FixtureAirPlay()
+        // The audio route says AirPlay, but it is a speaker: the clip never shows
+        airPlay.audioRoute = true
+        airPlay.clipShows = false
+        let (model, _) = try await makeAirPlayPlayer(airPlay)
+        #expect(await model.chooseTv())
+        #expect(model.video.player == nil)
+        try await expectSilent(model, grants: 0)
+    }
+
+    @Test func aClassPlayerThatNeverShowsOnTheTVIsDropped() async throws {
+        let airPlay = FixtureAirPlay()
+        airPlay.audioRoute = true
+        airPlay.classShows = false
+        let (model, _) = try await makeAirPlayPlayer(airPlay)
+        #expect(await model.chooseTv())
+        #expect(airPlay.audioRoute)
+        #expect(airPlay.preflights == 1)
+        #expect(airPlay.mutedWhenChecked == true)
+        #expect(airPlay.rateWhenChecked == 0)
+        try await expectSilent(model, grants: 1)
+    }
+
+    @Test func anAirPlayRouteThatDropsBeforeTheClassStartsLeavesThePhoneSilent() async throws {
+        let airPlay = FixtureAirPlay()
+        let (model, _) = try await makeAirPlayPlayer(airPlay)
+        FixtureAPI.hold("/api/play/c-bi-1")
+        let start = Task { await model.playOnAirPlay() }
+        try await until { grants("c-bi-1").count == 1 }
+        airPlay.audioRoute = false
+        airPlay.classShows = false
+        FixtureAPI.release("/api/play/c-bi-1")
+        #expect(await start.value == false)
+        try await expectSilent(model, grants: 1)
+    }
+
+    @Test func theAirPlayCheckClipIsATinyBlackVideoMadeOnThePhone() async throws {
+        let url = try #require(await BlackClip.url())
+        #expect(url.isFileURL)
+        let size = try #require(try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int)
+        #expect(size < 20_000)
+        let tracks = try await AVURLAsset(url: url).loadTracks(withMediaType: .video)
+        #expect(tracks.count == 1)
+    }
 }

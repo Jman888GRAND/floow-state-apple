@@ -206,8 +206,9 @@ final class ScreenTests: XCTestCase {
         try signIn(app, "member@example.com", screenshots: false)
 
         app.buttons["Play Morning flow"].tap()
-        XCTAssertTrue(app.staticTexts["Resume from 12:34"].waitForExistence(timeout: 5))
-        app.buttons["Play"].tap()
+        XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Start from the beginning"].exists)
+        app.buttons["Continue"].tap()
         XCTAssertTrue(element(app, "player-room").waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Close the class"].exists)
         XCTAssertTrue(app.buttons["Play on TV"].exists)
@@ -217,14 +218,16 @@ final class ScreenTests: XCTestCase {
         app.buttons["Close the class"].tap()
         XCTAssertTrue(element(app, "class-page").waitForExistence(timeout: 5))
         app.buttons["Play on TV"].tap()
+        XCTAssertTrue(app.buttons["Chromecast"].waitForExistence(timeout: 5))
+        app.buttons["Chromecast"].tap()
         XCTAssertTrue(app.buttons["Stop playing on TV"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Playing on Living room"].exists)
         try check(app, "14 TV room")
         try checkNoMetrics(app, "14 TV room")
         app.buttons["Stop playing on TV"].tap()
         XCTAssertTrue(element(app, "class-page").waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Resume from'")).firstMatch.exists)
-        XCTAssertFalse(app.staticTexts["Resume from 12:34"].exists)
+        XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Start from the beginning"].exists)
         try check(app, "15 Class after the TV")
 
         // Back to Today, so Done for today lands on it
@@ -241,6 +244,8 @@ final class ScreenTests: XCTestCase {
         arrive.tap()
         XCTAssertTrue(app.buttons["Play on TV"].waitForExistence(timeout: 5))
         app.buttons["Play on TV"].tap()
+        XCTAssertTrue(app.buttons["Chromecast"].waitForExistence(timeout: 5))
+        app.buttons["Chromecast"].tap()
 
         XCTAssertTrue(app.staticTexts["Thank you for practising today."].waitForExistence(timeout: 30))
         XCTAssertTrue(app.staticTexts["Next time"].waitForExistence(timeout: 5))
@@ -269,7 +274,8 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Classes play for members."].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Play"].exists)
         XCTAssertFalse(app.buttons["Play on TV"].exists)
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Resume from'")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["Continue"].exists)
+        XCTAssertFalse(app.buttons["Start from the beginning"].exists)
         XCTAssertFalse(app.links.firstMatch.exists)
         XCTAssertFalse(element(app, "player-room").exists)
         try check(app, "17 Non-member class")
@@ -286,7 +292,7 @@ final class ScreenTests: XCTestCase {
         try signIn(app, "demo@example.com", screenshots: false)
 
         app.buttons["Play Morning flow"].tap()
-        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 5))
         // Save is shown, and cannot be pressed
         let save = app.buttons["Save"]
         XCTAssertTrue(save.waitForExistence(timeout: 5))
@@ -444,7 +450,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [hittable], timeout: 5), .completed)
         open.tap()
         XCTAssertTrue(element(app, "class-page").waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 5))
         try check(app, "21 Class at accessibility XL")
 
         app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -674,6 +680,83 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["This is the demo account, so it cannot save classes."].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Save"].isEnabled)
         try check(app, "11a Demo class, Save says why")
+    }
+
+    /// A class left part way carries on, or starts from the beginning; no time is shown.
+    @MainActor
+    func testClassPageContinue() throws {
+        continueAfterFailure = false
+        let app = launch("member")
+        try signIn(app, "member@example.com", screenshots: false)
+        app.buttons["Play Morning flow"].tap()
+        let carryOn = app.buttons["Continue"]
+        XCTAssertTrue(carryOn.waitForExistence(timeout: 5))
+        let start = app.buttons["Start from the beginning"]
+        XCTAssertTrue(start.exists)
+        XCTAssertLessThan(carryOn.frame.minY, start.frame.minY, "Start from the beginning is not under Continue")
+        XCTAssertFalse(app.buttons["Play"].exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '12:34'")).firstMatch.exists)
+        try check(app, "33 Class with Continue")
+        start.tap()
+        XCTAssertTrue(element(app, "player-room").waitForExistence(timeout: 5))
+    }
+
+    /// Play on TV offers the TVs. The class on the TV has a remote with the TV's volume, and a bar above the tab bar on
+    /// every other screen opens it.
+    @MainActor
+    func testTvRemoteAndBar() throws {
+        continueAfterFailure = false
+        let app = launch("member")
+        try signIn(app, "member@example.com", screenshots: false)
+        app.buttons["Play Morning flow"].tap()
+        let playOnTv = app.buttons["Play on TV"]
+        XCTAssertTrue(playOnTv.waitForExistence(timeout: 5))
+        playOnTv.tap()
+
+        XCTAssertTrue(app.staticTexts["Choose a TV"].waitForExistence(timeout: 5))
+        let chromecast = app.buttons["Chromecast"]
+        let airPlay = app.buttons["Apple TV (AirPlay)"]
+        XCTAssertTrue(chromecast.exists, "Chromecast")
+        XCTAssertTrue(airPlay.exists, "Apple TV (AirPlay)")
+        XCTAssertGreaterThanOrEqual(chromecast.frame.height, 56, "the Chromecast row is under 56pt")
+        XCTAssertGreaterThanOrEqual(airPlay.frame.height, 56, "the AirPlay row is under 56pt")
+        try check(app, "34 Choose a TV")
+        chromecast.tap()
+
+        let pause = app.buttons["Pause"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 10))
+        // Paused, so the stand-in TV does not reach the end of the class during the test
+        pause.tap()
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5))
+        for name in ["Back 15 seconds", "Forward 15 seconds", "Stop playing on TV"] {
+            XCTAssertTrue(app.buttons[name].exists, name)
+        }
+        XCTAssertTrue(app.sliders["TV volume"].exists, "TV volume")
+        XCTAssertTrue(element(app, "Where the class is").exists, "Where the class is")
+        XCTAssertTrue(app.staticTexts["Playing on Living room"].exists)
+        XCTAssertFalse(app.buttons["Continue"].exists)
+        XCTAssertFalse(app.buttons["Start from the beginning"].exists)
+        XCTAssertFalse(element(app, "cast-bar").exists)
+        try check(app, "35 TV remote")
+
+        app.tabBars.buttons["Classes"].tap()
+        let bar = app.buttons["Morning flow on Living room"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "cast-bar").exists)
+        XCTAssertLessThanOrEqual(element(app, "cast-bar").frame.maxY, app.tabBars.firstMatch.frame.minY + 1,
+                                 "the bar is not above the tab bar")
+        XCTAssertGreaterThanOrEqual(element(app, "cast-bar").frame.height, 63, "the bar is under 64pt")
+        try check(app, "36 Bar on Classes")
+
+        bar.tap()
+        XCTAssertTrue(app.sliders["TV volume"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Stop playing on TV"].exists)
+        XCTAssertTrue(app.staticTexts["Morning flow"].exists)
+        XCTAssertFalse(element(app, "cast-bar").exists)
+        try check(app, "37 TV remote from the bar")
+        app.buttons["Stop playing on TV"].tap()
+        XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 5))
+        XCTAssertFalse(element(app, "cast-bar").exists)
     }
 
     /// At accessibility sizes Play on TV and Save each take the full width, one above the other.
