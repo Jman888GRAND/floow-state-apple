@@ -202,7 +202,8 @@ final class PlayerModel {
         player.play()
     }
 
-    private func ready() {
+    /// The stream is ready to play
+    func ready() {
         guard let at = startAt, watching == .local, let player = video.player else { return }
         startAt = nil
         seek(player, to: at)

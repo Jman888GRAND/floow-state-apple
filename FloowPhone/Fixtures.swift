@@ -573,11 +573,13 @@ final class FixtureAirPlay: AirPlayLink {
     private(set) var playRequestsAtPreflight: Int?
     private(set) var mutedWhenChecked: Bool?
     private(set) var rateWhenChecked: Float?
+    private(set) var categoryWhenChecked: AVAudioSession.Category?
 
     func detect(_ on: Bool) {}
 
     func preflight() async -> Bool {
         preflights += 1
+        categoryWhenChecked = AVAudioSession.sharedInstance().category
         playRequestsAtPreflight = FixtureAPI.requests.filter { $0.method == "POST" && $0.path.hasPrefix("/api/play/") }.count
         return clipShows
     }

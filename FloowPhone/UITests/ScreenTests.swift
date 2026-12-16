@@ -771,6 +771,34 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(element(app, "cast-bar").exists)
     }
 
+    /// The player's own Play on TV offers the TVs too. A TV this phone is already joined to, playing another phone's
+    /// class, gets nothing until it is chosen.
+    @MainActor
+    func testPlayerPlayOnTvOffersTheTvs() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["FLOOW_FIXTURES"] = "member"
+        app.launchEnvironment["FLOOW_TV"] = "Living room"
+        app.launch()
+        try signIn(app, "member@example.com", screenshots: false)
+        app.buttons["Play Morning flow"].tap()
+        let carryOn = app.buttons["Continue"]
+        XCTAssertTrue(carryOn.waitForExistence(timeout: 5))
+        carryOn.tap()
+        XCTAssertTrue(element(app, "player-room").waitForExistence(timeout: 5))
+        app.buttons["Play on TV"].tap()
+
+        let title = app.staticTexts["Choose a TV"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Play on Living room"].exists)
+        // Closed without a choice: the class stays here and nothing goes to the TV
+        title.swipeDown(velocity: .fast)
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(element(app, "player-room").exists)
+        XCTAssertFalse(app.staticTexts["Playing on Living room"].exists)
+        XCTAssertFalse(app.buttons["Stop playing on TV"].exists)
+    }
+
     /// At accessibility sizes Play on TV and Save each take the full width, one above the other.
     @MainActor
     func testLargeTextClassButtonsStack() throws {

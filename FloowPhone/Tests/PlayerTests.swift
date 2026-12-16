@@ -868,6 +868,39 @@ extension PhoneTests {
         #expect(opened.watching == .none)
     }
 
+    @Test func aClassLoadedWhileTheBarOpensTheClassBeforeTakesTheBarAndTheRemote() async throws {
+        let cast = FixtureCast()
+        let (before, _, session) = try await makePlayer("c-strength-1", cast: cast)
+        before.playOnTv()
+        cast.connect("Living room")
+        try await until { before.watching == .tv }
+        let tv = try #require(session.tv)
+        // Morning flow goes to the TV; its load is still out
+        let next = PlayerModel(classId: "c-bi-1", session: session)
+        next.title = "Morning flow"
+        cast.holdLoads = true
+        next.playOnTv()
+        try await until { cast.loads.count == 2 }
+        // The bar, still on the class before, opens its page
+        let opened = PlayerModel(classId: "c-strength-1", session: session)
+        opened.follow()
+        #expect(opened.watching == .tv)
+        let place = opened.resumeMs
+        // The TV's word on the class before arrives while the load is out
+        cast.send(.position(900_000))
+        #expect(opened.resumeMs == place)
+
+        cast.finishLoad()
+        try await until { tv.classId == "c-bi-1" }
+        #expect(tv.title == "Morning flow")
+        #expect(opened.watching == .none)
+        tv.togglePlay()
+        #expect(cast.sent == [.init(control: .pause, media: "play.c-bi-1")])
+        cast.send(.position(1_000_000))
+        #expect(tv.positionMs == 1_000_000)
+        #expect(opened.resumeMs == place)
+    }
+
     @Test func anotherPhoneTakingTheTVSaysSoAndLeavesItAlone() async throws {
         let cast = FixtureCast()
         let (model, _, session) = try await makePlayer("c-bi-1", cast: cast)
@@ -1045,6 +1078,10 @@ extension PhoneTests {
         #expect(model.watching == .local)
         #expect(model.screen == .room)
         #expect(model.startAt == 754_000)
+        // Silent until the stream is ready and still shows on the TV
+        #expect(model.video.player?.isMuted == true)
+        model.ready()
+        #expect(model.startAt == nil)
         #expect(model.video.player?.isMuted == false)
         try await until { castStarts().count == 1 }
         #expect(castStarts().first == ["name": "cast_start", "props": ["class_id": "c-bi-1", "target": "airplay"]] as NSDictionary)
@@ -1116,17 +1153,48 @@ extension PhoneTests {
         try await expectSilent(model, grants: 1)
     }
 
-    @Test func anAirPlayRouteThatDropsBeforeTheClassStartsLeavesThePhoneSilent() async throws {
+    @Test func anAirPlayRouteThatDropsBeforeTheStreamIsReadyLeavesThePhoneSilent() async throws {
         let airPlay = FixtureAirPlay()
         let (model, _) = try await makeAirPlayPlayer(airPlay)
-        FixtureAPI.hold("/api/play/c-bi-1")
-        let start = Task { await model.playOnAirPlay() }
-        try await until { grants("c-bi-1").count == 1 }
-        airPlay.audioRoute = false
+        #expect(await model.playOnAirPlay())
+        // The class showed on the TV, then the TV went before its stream was ready
         airPlay.classShows = false
-        FixtureAPI.release("/api/play/c-bi-1")
-        #expect(await start.value == false)
-        try await expectSilent(model, grants: 1)
+        model.ready()
+        #expect(model.watching == .none)
+        #expect(model.screen == .before)
+        #expect(model.error == nil)
+        #expect(model.video.player?.currentItem == nil)
+        #expect((model.video.player?.rate ?? 0) == 0)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(reports("c-bi-1").isEmpty)
+    }
+
+    @Test func theAirPlayCheckRunsWithThePlayersAudioCategory() async throws {
+        try AVAudioSession.sharedInstance().setCategory(.ambient)
+        let airPlay = FixtureAirPlay()
+        airPlay.clipShows = false
+        let (model, _) = try await makeAirPlayPlayer(airPlay)
+        _ = await model.playOnAirPlay()
+        #expect(airPlay.categoryWhenChecked == .playback)
+    }
+
+    @Test func aCheckClipLeftHalfWrittenIsNeverUsed() async throws {
+        let stale = FileManager.default.temporaryDirectory.appendingPathComponent("airplay-check.mov")
+        try Data("not a video".utf8).write(to: stale)
+        defer { try? FileManager.default.removeItem(at: stale) }
+        let url = try #require(await BlackClip.url())
+        defer { try? FileManager.default.removeItem(at: url) }
+        let tracks = try await AVURLAsset(url: url).loadTracks(withMediaType: .video)
+        #expect(tracks.count == 1)
+    }
+
+    @Test func theAirPlayCheckLeavesNoClipBehind() async throws {
+        let temp = FileManager.default.temporaryDirectory
+        let clips = { (try? FileManager.default.contentsOfDirectory(atPath: temp.path))?.filter { $0.hasPrefix("airplay-check") } ?? [] }
+        for name in clips() { try? FileManager.default.removeItem(at: temp.appendingPathComponent(name)) }
+        // The simulator has no AirPlay TV: the check waits, then says no
+        #expect(await SystemAirPlay().preflight() == false)
+        #expect(clips().isEmpty)
     }
 
     @Test func theAirPlayCheckClipIsATinyBlackVideoMadeOnThePhone() async throws {
