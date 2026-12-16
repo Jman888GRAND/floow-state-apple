@@ -206,7 +206,7 @@ final class ScreenTests: XCTestCase {
         let app = launch("member")
         try signIn(app, "member@example.com", screenshots: false)
 
-        app.buttons["Play Morning flow"].tap()
+        app.buttons["Continue Morning flow"].tap()
         XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Start from the beginning"].exists)
         app.buttons["Continue"].tap()
@@ -292,7 +292,7 @@ final class ScreenTests: XCTestCase {
         let app = launch("demo")
         try signIn(app, "demo@example.com", screenshots: false)
 
-        app.buttons["Play Morning flow"].tap()
+        app.buttons["Continue Morning flow"].tap()
         XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 5))
         // Save is shown, and cannot be pressed
         let save = app.buttons["Save"]
@@ -446,7 +446,7 @@ final class ScreenTests: XCTestCase {
                          arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
         try signIn(app, "member@example.com", screenshots: false)
         // Large text makes the move from sign-in to Today slower: the tap waits until the button can take it
-        let open = app.buttons["Play Morning flow"]
+        let open = app.buttons["Continue Morning flow"]
         let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: open)
         XCTAssertEqual(XCTWaiter.wait(for: [hittable], timeout: 5), .completed)
         open.tap()
@@ -517,10 +517,10 @@ final class ScreenTests: XCTestCase {
 
         XCTAssertTrue(loading.waitForExistence(timeout: 5), "Today")
         try check(app, "23 Today loading")
-        XCTAssertTrue(app.buttons["Play Morning flow"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["Continue Morning flow"].waitForExistence(timeout: 30))
         XCTAssertFalse(loading.exists)
 
-        app.buttons["Play Morning flow"].tap()
+        app.buttons["Continue Morning flow"].tap()
         XCTAssertTrue(element(app, "class-page").waitForExistence(timeout: 5))
         XCTAssertTrue(loading.waitForExistence(timeout: 5), "class page")
         try check(app, "24 Class loading")
@@ -677,7 +677,7 @@ final class ScreenTests: XCTestCase {
         continueAfterFailure = false
         let app = launch("demo")
         try signIn(app, "demo@example.com", screenshots: false)
-        app.buttons["Play Morning flow"].tap()
+        app.buttons["Continue Morning flow"].tap()
         XCTAssertTrue(app.staticTexts["This is the demo account, so it cannot save classes."].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Save"].isEnabled)
         try check(app, "11a Demo class, Save says why")
@@ -689,7 +689,7 @@ final class ScreenTests: XCTestCase {
         continueAfterFailure = false
         let app = launch("member")
         try signIn(app, "member@example.com", screenshots: false)
-        app.buttons["Play Morning flow"].tap()
+        app.buttons["Continue Morning flow"].tap()
         let carryOn = app.buttons["Continue"]
         XCTAssertTrue(carryOn.waitForExistence(timeout: 5))
         let start = app.buttons["Start from the beginning"]
@@ -709,7 +709,7 @@ final class ScreenTests: XCTestCase {
         continueAfterFailure = false
         let app = launch("member")
         try signIn(app, "member@example.com", screenshots: false)
-        app.buttons["Play Morning flow"].tap()
+        app.buttons["Continue Morning flow"].tap()
         let playOnTv = app.buttons["Play on TV"]
         XCTAssertTrue(playOnTv.waitForExistence(timeout: 5))
         playOnTv.tap()
@@ -782,7 +782,7 @@ final class ScreenTests: XCTestCase {
         app.launchEnvironment["FLOOW_TV"] = "Living room"
         app.launch()
         try signIn(app, "member@example.com", screenshots: false)
-        app.buttons["Play Morning flow"].tap()
+        app.buttons["Continue Morning flow"].tap()
         let carryOn = app.buttons["Continue"]
         XCTAssertTrue(carryOn.waitForExistence(timeout: 5))
         carryOn.tap()
@@ -807,7 +807,7 @@ final class ScreenTests: XCTestCase {
         continueAfterFailure = false
         let app = launch("member", arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
         try signIn(app, "member@example.com", screenshots: false)
-        let open = app.buttons["Play Morning flow"]
+        let open = app.buttons["Continue Morning flow"]
         let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: open)
         XCTAssertEqual(XCTWaiter.wait(for: [hittable], timeout: 5), .completed)
         open.tap()
@@ -879,7 +879,7 @@ final class ScreenTests: XCTestCase {
         try check(app, "40 Today with pictures")
 
         // Saved, so Your practice has a saved class left part way
-        app.buttons["Play Morning flow"].tap()
+        app.buttons["Continue Morning flow"].tap()
         let save = app.buttons["Save"]
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         save.tap()
@@ -961,14 +961,16 @@ final class ScreenTests: XCTestCase {
         for _ in 0..<6 where !(name.isHittable && meta.isHittable) {
             end.swipeUp(velocity: .slow)
         }
+        try check(app, "44 End card at accessibility XXXL")
         // One line of the name is under 1.5 times its font size, two lines over 2
         let size = UIFontMetrics(forTextStyle: .headline).scaledValue(
             for: 18, compatibleWith: UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge))
-        XCTAssertGreaterThan(name.frame.height, 1.8 * size, "the name is cut to one line")
+        let frames = "name \(name.frame), details \(meta.frame), Next time \(end.staticTexts["Next time"].frame), "
+            + "end screen \(end.frame); the name is built with lineLimit(2)"
+        XCTAssertGreaterThan(name.frame.height, 1.8 * size, "the name is cut to one line: \(frames)")
         XCTAssertLessThan(name.frame.height, 3.2 * size, "the name takes more than two lines")
         XCTAssertLessThanOrEqual(name.frame.maxX, app.windows.firstMatch.frame.width - 15, "the name runs past the margin")
         // The picture sits at the card's left, level with the middle of the name and its details
         assertPicture(app, at: CGPoint(x: name.frame.minX - 16 - 84, y: (name.frame.minY + meta.frame.maxY) / 2), "End card")
-        try check(app, "44 End card at accessibility XXXL")
     }
 }

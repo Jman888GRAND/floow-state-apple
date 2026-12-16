@@ -34,6 +34,16 @@ private let classFields = #""id":"c-1","title":"Morning flow","type":"body_intel
     #expect(practice.progress.map(\.finished) == [false, true])
 }
 
+@Test func continueNeedsASavedPlaceOfASecondInAClassNotFinished() {
+    #expect(!ClassProgress.continues(fromMs: 999, finished: false))
+    #expect(ClassProgress.continues(fromMs: 1000, finished: false))
+    #expect(!ClassProgress.continues(fromMs: 754_000, finished: true))
+    #expect(!ClassProgress.continues(fromMs: nil, finished: false))
+    // An older API sends no finished flag: the saved place alone decides
+    #expect(ClassProgress.continues(fromMs: 1000, finished: nil))
+    #expect(!ClassProgress.continues(fromMs: 999, finished: nil))
+}
+
 /// An API from before the finished flag sends progress without it: not known, rather than not finished.
 @Test func practiceProgressFromBeforeFinishedDecodesAsNotKnown() throws {
     let practice = try decode(Practice.self, #"{"history":[],"saved":["c-1"],"progress":[{"class_id":"c-1","position_ms":754000}]}"#)

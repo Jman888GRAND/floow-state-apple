@@ -1072,6 +1072,21 @@ struct PhoneTests {
         #expect(FileManager.default.fileExists(atPath: still.path))
     }
 
+    @Test func todaysButtonReadsContinueForAClassLeftPartWay() async {
+        let session = Session.fixture(.member, token: "tok")
+        let today = TodayModel()
+        await today.load(session)
+        #expect(today.state == .ready(FixtureAPI.classList[0]))
+        #expect(today.continues)
+
+        // No saved place to be had: the class still shows, with Play
+        let again = TodayModel()
+        FixtureAPI.offline("/api/progress/c-bi-1")
+        await again.load(session)
+        #expect(again.state == .ready(FixtureAPI.classList[0]))
+        #expect(!again.continues)
+    }
+
     @Test func practiceMarksClassesLeftPartWay() async throws {
         let session = Session.fixture(.member, token: "tok")
         // Morning flow was left part way; Hips and walking has no place saved
@@ -1087,8 +1102,9 @@ struct PhoneTests {
                                                 Format.date(1_797_400_000_000)])
     }
 
-    /// An API from before pictures and the finished flag: the pages still load, with grey blocks and no Continue marks.
-    @Test func anOlderAPIShowsNoPicturesAndNoContinueMarks() async throws {
+    /// An API from before pictures and the finished flag: the pages still load, with grey blocks, and the saved place
+    /// alone decides Continue, so Long strength, played to its end, is marked too.
+    @Test func anOlderAPIShowsNoPicturesAndMarksBySavedPlaceAlone() async throws {
         let session = Session.fixture(.member, token: "tok")
         FixtureAPI.oldShape()
         _ = try await session.api.save(classId: "c-bi-1")
@@ -1096,8 +1112,9 @@ struct PhoneTests {
         await model.load(session)
         #expect(model.failed == nil)
         #expect(model.saved.map(\.item.id) == ["c-bi-1", "c-bi-2"])
-        #expect(model.saved.map(\.before) == [nil, nil])
-        #expect(model.history.map(\.before) == [Format.date(1_797_600_000_000), Format.date(1_797_500_000_000),
+        #expect(model.saved.map(\.before) == ["Continue", nil])
+        #expect(model.history.map(\.before) == [Format.date(1_797_600_000_000) + " · Continue",
+                                                Format.date(1_797_500_000_000) + " · Continue",
                                                 Format.date(1_797_400_000_000)])
         #expect((model.saved + model.history).allSatisfy { $0.item.thumbURL == nil })
 
