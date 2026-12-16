@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct FloowPhoneApp: App {
@@ -6,6 +7,8 @@ struct FloowPhoneApp: App {
 
     init() {
         Typeface.register()
+        // Ink for every tab, chosen or not: the chosen one shows by its filled symbol
+        UITabBar.appearance().unselectedItemTintColor = UIColor(Palette.ink)
         #if DEBUG
         // The UI tests' stand-in API, set up by Session.live: also several offline paths, and slow ones
         let environment = ProcessInfo.processInfo.environment
@@ -54,21 +57,52 @@ struct MainView: View {
         @Bindable var stepUp = session.stepUp
         TabView(selection: $session.place) {
             NavigationStack { TodayView().classDestination() }
-                .tabItem { Text("Today") }
+                .tabItem { tab(.today) }
                 .tag(Place.today)
             NavigationStack { ClassesView().classDestination() }
-                .tabItem { Text("Classes") }
+                .tabItem { tab(.classes) }
                 .tag(Place.classes)
             NavigationStack { PracticeView().classDestination() }
-                .tabItem { Text("Your practice") }
+                .tabItem { tab(.practice) }
                 .tag(Place.practice)
             NavigationStack { AccountView() }
-                .tabItem { Text("Account") }
+                .tabItem { tab(.account) }
                 .tag(Place.account)
         }
         .sheet(isPresented: $stepUp.shown, onDismiss: { stepUp.finish(false) }) {
             StepUpView()
         }
+    }
+
+    private func tab(_ place: Place) -> some View {
+        Label {
+            Text(place.name)
+        } icon: {
+            // The tab bar would fill every symbol: outline at rest, filled only when chosen
+            Image(systemName: place.symbol(selected: session.place == place))
+                .environment(\.symbolVariants, .none)
+        }
+    }
+}
+
+extension Place {
+    var name: String {
+        switch self {
+        case .today: return "Today"
+        case .classes: return "Classes"
+        case .practice: return "Your practice"
+        case .account: return "Account"
+        }
+    }
+
+    func symbol(selected: Bool) -> String {
+        let outline = switch self {
+        case .today: "sun.horizon"
+        case .classes: "square.grid.2x2"
+        case .practice: "bookmark"
+        case .account: "person.crop.circle"
+        }
+        return selected ? outline + ".fill" : outline
     }
 }
 

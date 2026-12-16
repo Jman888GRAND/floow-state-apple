@@ -134,6 +134,40 @@ struct Thumb: View {
     announcer(line)
 }
 
+/// Puts up an error or confirmation line, announced unless the same line is already up.
+@MainActor func show(_ line: String?, in shown: inout String?) {
+    if let line, line != shown { announce(line) }
+    shown = line
+}
+
+/// A page while it loads: tint blocks in the page's own layout. VoiceOver hears "Loading".
+struct Loading<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Loading")
+            .accessibilityIdentifier("loading")
+    }
+}
+
+/// One placeholder block: a line of text, a button or a picture.
+struct Bone: View {
+    var width: CGFloat?
+    var height: CGFloat = 16
+    var picture = false
+
+    var body: some View {
+        if picture {
+            Palette.tint.aspectRatio(16.0 / 9.0, contentMode: .fit)
+        } else {
+            Palette.tint.frame(width: width, height: height)
+        }
+    }
+}
+
 /// Something that failed: the line in a tinted box with a brass left edge, and Try again inside when it can be retried.
 struct ErrorBox: View {
     let line: String

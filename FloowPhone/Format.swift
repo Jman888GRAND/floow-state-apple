@@ -69,6 +69,16 @@ enum Format {
         return "\(c.day ?? 1) \(fullMonths[(c.month ?? 1) - 1])"
     }
 
+    /// The filter sheet's button: "Show 3 classes", "Show 1 class".
+    static func showClasses(_ count: Int) -> String {
+        count == 1 ? "Show 1 class" : "Show \(count) classes"
+    }
+
+    /// Which account is signed in, for someone without a membership who may have used another email.
+    static func signedInAs(_ me: Me) -> String {
+        me.email.map { "You are signed in as \($0)." } ?? "You are signed in with Apple."
+    }
+
     /// The account's email address, and whether it is confirmed.
     static func email(_ me: Me) -> String {
         guard let email = me.email else { return "No email address on this account" }

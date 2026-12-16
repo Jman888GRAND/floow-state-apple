@@ -24,9 +24,15 @@ final class PracticeModel {
                 }
             failed = nil
         } catch {
-            failed = session.line(for: error, otherwise: "Your practice could not load. Check your connection and pull down to try again.")
+            show(session.line(for: error, otherwise: "Your practice could not load. Check your connection and try again."), in: &failed)
         }
         loaded = true
+    }
+
+    func retry(_ session: Session) async {
+        failed = nil
+        loaded = false
+        await load(session)
     }
 }
 
@@ -38,24 +44,11 @@ struct PracticeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
                 Text("Your practice").pageTitle()
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Saved").sectionTitle()
-                    if model.loaded && model.saved.isEmpty {
-                        Text("No saved classes. Save a class from its page.").bodyText()
-                    } else {
-                        Rows(rows: model.saved)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("History").sectionTitle()
-                    if model.loaded && model.history.isEmpty {
-                        Text("No classes played yet.").bodyText()
-                    } else {
-                        Rows(rows: model.history)
-                    }
-                }
                 if let failed = model.failed {
-                    Text(failed).bodyText()
+                    ErrorBox(line: failed) { Task { await model.retry(session) } }
+                } else {
+                    section("Saved", model.saved, none: "No saved classes. Save a class from its page.")
+                    section("History", model.history, none: "No classes played yet.")
                 }
             }
             .padding(.horizontal, 16)
@@ -66,6 +59,28 @@ struct PracticeView: View {
         .screen("Your practice")
         .refreshable { await model.load(session) }
         .task { await model.load(session) }
+    }
+
+    private func section(_ title: String, _ rows: [ClassRow], none: String) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(title).sectionTitle()
+            if !model.loaded {
+                Loading {
+                    HStack(spacing: 16) {
+                        Bone(picture: true).frame(width: 128)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Bone(height: 20)
+                            Bone(width: 120)
+                        }
+                    }
+                    .padding(.vertical, 16)
+                }
+            } else if rows.isEmpty {
+                Text(none).bodyText()
+            } else {
+                Rows(rows: rows)
+            }
+        }
     }
 }
 
@@ -89,12 +104,12 @@ private struct Rows: View {
                             if let before = row.before {
                                 Text(before).labelText()
                             }
-                            Text(row.item.title).cardName().lineLimit(1)
+                            Text(row.item.title).cardName().lineLimit(2)
                             Text(Format.meta(row.item)).smallText()
                         }
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 13))
+                            .font(Typeface.label)
                             .foregroundStyle(Palette.ink)
                             .accessibilityHidden(true)
                     }

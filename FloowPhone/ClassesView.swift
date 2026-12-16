@@ -13,9 +13,15 @@ final class ClassesModel {
             classes = try await session.api.classes().classes.sorted { $0.publishedAt > $1.publishedAt }
             failed = nil
         } catch {
-            failed = session.line(for: error, otherwise: "Classes could not load. Check your connection and pull down to try again.")
+            show(session.line(for: error, otherwise: "Classes could not load. Check your connection and try again."), in: &failed)
         }
         loaded = true
+    }
+
+    func retry(_ session: Session) async {
+        failed = nil
+        loaded = false
+        await load(session)
     }
 }
 
@@ -35,7 +41,8 @@ struct ClassesView: View {
                 HStack(spacing: 16) {
                     Text("Classes").pageTitle()
                     Spacer(minLength: 0)
-                    if !tags.isEmpty {
+                    // With nothing to show, Clear all sits under "No classes match these filters" instead
+                    if !tags.isEmpty && !shown.isEmpty {
                         Button("Clear all") { filters.picked = [:] }
                             .buttonStyle(.textLink)
                     }
@@ -79,8 +86,19 @@ struct ClassesView: View {
 
                 VStack(alignment: .leading, spacing: 0) {
                     if let failed = model.failed {
-                        Text(failed).bodyText()
-                    } else if model.loaded && shown.isEmpty {
+                        ErrorBox(line: failed) { Task { await model.retry(session) } }
+                    } else if !model.loaded {
+                        Loading {
+                            ForEach(0..<3, id: \.self) { _ in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Bone(picture: true).padding(.bottom, 8)
+                                    Bone(height: 20)
+                                    Bone(width: 200)
+                                }
+                                .padding(.bottom, 32)
+                            }
+                        }
+                    } else if shown.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
                             Text(classes.isEmpty ? "No classes yet." : "No classes match these filters").cardName()
                             if !classes.isEmpty {
@@ -104,7 +122,7 @@ struct ClassesView: View {
         .screen("Classes")
         .refreshable { await model.load(session) }
         .sheet(item: $open) { group in
-            FilterSheet(group: group, options: group.options(in: classes), filters: $filters)
+            FilterSheet(group: group, options: group.options(in: classes), classes: classes, filters: $filters)
         }
         .task { await model.load(session) }
     }
@@ -120,7 +138,7 @@ private struct FilterButton: View {
             HStack(spacing: 8) {
                 Text(group.name).font(Typeface.control)
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.down").font(.system(size: 13)).accessibilityHidden(true)
+                Image(systemName: "chevron.down").font(Typeface.label).accessibilityHidden(true)
             }
             .foregroundStyle(Palette.ink)
             .padding(.horizontal, 16)
@@ -143,6 +161,7 @@ private struct FilterButton: View {
 private struct FilterSheet: View {
     let group: FilterGroup
     let options: [String]
+    let classes: [ClassSummary]
     @Binding var filters: Filters
     @Environment(\.dismiss) private var dismiss
 
@@ -174,7 +193,7 @@ private struct FilterSheet: View {
                     Button("Clear all") { filters.picked = [:] }
                         .buttonStyle(.textLink)
                     Spacer(minLength: 16)
-                    Button("Show classes") { dismiss() }
+                    Button(Format.showClasses(classes.filter(filters.matches).count)) { dismiss() }
                         .buttonStyle(.primary)
                 }
             }
@@ -187,16 +206,18 @@ private struct FilterSheet: View {
 
 private struct Checkbox: View {
     let on: Bool
+    @ScaledMetric(relativeTo: .callout) private var size = 20
+    @ScaledMetric(relativeTo: .callout) private var tick = 12
 
     var body: some View {
         ZStack {
             Rectangle().fill(on ? Palette.ink : Palette.field)
             Rectangle().stroke(Palette.ink, lineWidth: 1)
             if on {
-                Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.ground)
+                Image(systemName: "checkmark").font(.system(size: tick, weight: .semibold)).foregroundStyle(Palette.ground)
             }
         }
-        .frame(width: 20, height: 20)
+        .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 }

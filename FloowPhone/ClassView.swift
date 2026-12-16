@@ -34,9 +34,14 @@ final class ClassPageModel {
             player?.restore(place)
             loadError = nil
         } catch {
-            loadError = session.line(for: error, Lines.shared,
-                                     otherwise: "This class could not load. Check your connection and pull down to try again.")
+            show(session.line(for: error, Lines.shared, otherwise: "This class could not load. Check your connection and try again."),
+                 in: &loadError)
         }
+    }
+
+    func retry(_ session: Session, player: PlayerModel?) async {
+        loadError = nil
+        await load(session, player: player)
     }
 
     func toggleSave(_ session: Session) async {
@@ -50,13 +55,16 @@ final class ClassPageModel {
             } else {
                 saved = try await session.api.save(classId: id).saved
             }
+            announce(saved ? "This class is saved." : "This class is no longer saved.")
         } catch {
-            saveError = session.line(
-                for: error, Lines.with(["demo_account": "This is the demo account, so it cannot save classes."]),
+            show(session.line(
+                for: error, Lines.with(["demo_account": Self.demoSave]),
                 otherwise: wasSaved ? "This class could not be removed from your saved classes. Try again."
-                    : "This class could not be saved. Try again.")
+                    : "This class could not be saved. Try again."), in: &saveError)
         }
     }
+
+    static let demoSave = "This is the demo account, so it cannot save classes."
 }
 
 struct ClassView: View {
@@ -68,6 +76,7 @@ struct ClassView: View {
     @State private var message = MessageModel()
     @State private var writing = false
     @State private var player: PlayerModel?
+    @Environment(\.dynamicTypeSize) private var textSize
 
     init(id: String) {
         self.id = id
@@ -113,8 +122,18 @@ struct ClassView: View {
     private func page(_ proxy: ScrollViewProxy) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Thumb()
+                if let line = model.loadError {
+                    ErrorBox(line: line) { Task { await model.retry(session, player: player) } }
+                } else if detail == nil {
+                    Loading {
+                        Bone(picture: true)
+                        Bone(height: 32)
+                        Bone(height: 72)
+                        Bone(height: 48)
+                    }
+                }
                 if let detail {
+                    Thumb()
                     if let type = detail.type.label {
                         Text(type).labelText()
                     }
@@ -134,7 +153,9 @@ struct ClassView: View {
                         .buttonStyle(.primary)
                         .disabled(player.busy)
                     }
-                    HStack(spacing: 8) {
+                    // Side by side, or one above the other when large text would squeeze them
+                    let buttons = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+                    buttons {
                         if let player, access, session.cast != nil {
                             Button { player.playOnTv() } label: {
                                 HStack(spacing: 8) {
@@ -157,20 +178,26 @@ struct ClassView: View {
                         .disabled(model.saving || demo)
                         .accessibilityAddTraits(saved ? .isSelected : [])
                     }
+                    if demo {
+                        Text(ClassPageModel.demoSave).bodyText()
+                    }
                     if !access {
                         Text("Classes play for members.").bodyText()
+                        if let me = model.me, me.subscription == nil {
+                            SignedInAs(me: me)
+                        }
                     } else if let name = player?.tvName {
                         Text("Playing on \(name)").bodyText()
                     } else if let resume = player?.resumeMs, resume >= 1000 {
                         Text("Resume from \(Format.clock(resume))").smallText()
                     }
                 }
-                if let line = player?.error ?? model.saveError ?? model.loadError {
+                if let line = player?.error ?? model.saveError {
                     Text(line).smallText()
                 }
                 if detail != nil {
                     if message.sent {
-                        Text("Thanks for writing. A person will reply within one working day.").bodyText()
+                        Text(MessageModel.classLines.sent).bodyText()
                     } else {
                         Button("Message Florence about this class") { writing.toggle() }
                             .buttonStyle(.textLink)

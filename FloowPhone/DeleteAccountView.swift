@@ -17,7 +17,10 @@ final class DeleteAccountModel {
     func preview(_ session: Session) async {
         do {
             if case .cancelInstead(let offer?) = try await session.api.deleteAccount(DeleteAccountRequest()) {
-                previewLines = ["Your membership is paid until \(Format.shortDate(offer.until)).", offer.line]
+                // The API's line points at a cancel this app has nowhere to offer, so the sentence says what it means
+                let until = Format.shortDate(offer.until)
+                previewLines = ["Your membership is paid until \(until).",
+                                "If you cancel instead, you keep watching until \(until) and your class history is kept."]
             } else {
                 previewLines = []
             }
@@ -25,7 +28,9 @@ final class DeleteAccountModel {
             // The API refuses the demo account every delete call: there is no paid time to show
             previewLines = []
         } catch {
-            previewLines = ["We could not check whether you have paid time left. Try again."]
+            let line = "We could not check whether you have paid time left."
+            announce(line)
+            previewLines = [line]
             previewFailed = true
             canDelete = false
             return
@@ -44,7 +49,7 @@ final class DeleteAccountModel {
             }
             if result == .deleting { session.accountDeleted(emailed: me.email != nil && me.emailVerified) }
         } catch {
-            errorLine = session.line(for: error, Lines.account, otherwise: Lines.generic)
+            show(session.line(for: error, Lines.account, otherwise: Lines.generic), in: &errorLine)
         }
     }
 }
@@ -59,17 +64,18 @@ struct DeleteAccountView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 Text("Delete account").pageTitle()
-                // Plain text only: the alternative is the API's own line, with no button or link
-                ForEach(model.previewLines, id: \.self) { line in
-                    Text(line).bodyText()
-                }
                 if model.previewFailed {
-                    Button("Try again") { Task { await model.preview(session) } }
-                        .buttonStyle(.textLink)
+                    ErrorBox(line: model.previewLines.first ?? "") { Task { await model.preview(session) } }
+                } else {
+                    // Plain text only: the alternative has no button or link
+                    ForEach(model.previewLines, id: \.self) { line in
+                        Text(line).bodyText()
+                    }
                 }
                 Choice(title: "Delete") {
                     Text("Deleting ends your access at once and deletes your account and class history. It cannot be undone.")
                         .bodyText()
+                    Text("Deleting also stops your payments.").bodyText()
                     Button("Delete my account") { Task { await model.delete(session, me: me) } }
                         .buttonStyle(.secondary)
                         .disabled(model.busy || !model.canDelete)

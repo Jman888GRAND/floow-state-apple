@@ -864,6 +864,8 @@ struct PhoneTests {
         await session.stepUp.confirm(session)
         // The sheet has no Send a new code: a new code comes from starting again
         #expect(session.stepUp.errorLine == Self.stepUpTooManyTries)
+        // Each failed try moves VoiceOver to the error
+        #expect(session.stepUp.failures == 2)
         session.stepUp.finish(false)
         await signOut.value
 
@@ -885,8 +887,69 @@ struct PhoneTests {
         FixtureAPI.offline("/api/auth/apple/nonce")
         await session.stepUp.confirmWithApple(session)
         #expect(session.stepUp.errorLine == Lines.generic)
+        #expect(session.stepUp.failures == 1)
         session.stepUp.finish(false)
         await signOut.value
         #expect(spoken.lines == ["We sent a code to member@example.com. Enter it, or confirm with Apple, to carry on.", Lines.generic])
+    }
+
+    @Test func tryAgainReadsTheErrorAgainWhenItFailsAgain() async {
+        let (spoken, stop) = listen()
+        defer { stop() }
+        let session = Session.fixture(.member, token: "tok")
+        FixtureAPI.offline("/api/me")
+        let today = TodayModel()
+        await today.load(session)
+        await today.retry(session)
+        let account = AccountModel()
+        await account.load(session)
+        await account.retry(session)
+        let line = "Today could not load. Check your connection and try again."
+        let accountLine = "Your account could not load. Check your connection and try again."
+        #expect(spoken.lines == [line, line, accountLine, accountLine])
+
+        FixtureAPI.online("/api/me")
+        await today.retry(session)
+        #expect(today.state == .ready(FixtureAPI.classList[0]))
+    }
+
+    // MARK: Screens
+
+    @Test func tabsHaveOutlineSymbolsFilledWhenChosen() {
+        #expect([Place.today, .classes, .practice, .account].map(\.name) == ["Today", "Classes", "Your practice", "Account"])
+        #expect([Place.today, .classes, .practice, .account].map { $0.symbol(selected: false) }
+                == ["sun.horizon", "square.grid.2x2", "bookmark", "person.crop.circle"])
+        #expect(Place.classes.symbol(selected: true) == "square.grid.2x2.fill")
+    }
+
+    @Test func theFilterButtonCountsTheClassesItWillShow() {
+        var filters = Filters()
+        let classes = FixtureAPI.classList
+        #expect(Format.showClasses(classes.filter(filters.matches).count) == "Show 6 classes")
+        filters.toggle(.type, "Breathwork")
+        #expect(Format.showClasses(classes.filter(filters.matches).count) == "Show 1 class")
+        filters.toggle(.area, "Spine")
+        #expect(Format.showClasses(classes.filter(filters.matches).count) == "Show 0 classes")
+    }
+
+    @Test func aNonMemberSeesWhichAccountIsSignedIn() async throws {
+        func me(_ email: String?) throws -> Me {
+            let address = email.map { "\"\($0)\"" } ?? "null"
+            let json = #"{"id":"m-1","email":\#(address),"email_verified":true,"apple_linked":true,"status":"active","is_demo":false,"access":false,"subscription":null}"#
+            return try JSONDecoder().decode(Me.self, from: Data(json.utf8))
+        }
+        #expect(Format.signedInAs(try me("visitor@example.com")) == "You are signed in as visitor@example.com.")
+        #expect(Format.signedInAs(try me(nil)) == "You are signed in with Apple.")
+        expectReaderSafe([Format.signedInAs(try me(nil)), "Use a different email", "Deleting also stops your payments.",
+                          ClassPageModel.demoSave, Format.showClasses(3)])
+
+        let session = Session.fixture(.visitor, token: "tok")
+        let today = TodayModel()
+        await today.load(session)
+        guard case .notMember(let shown) = today.state else {
+            Issue.record("Today shows \(today.state), not the non-member page")
+            return
+        }
+        #expect(Format.signedInAs(shown) == "You are signed in as visitor@example.com.")
     }
 }

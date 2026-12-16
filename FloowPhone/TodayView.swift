@@ -22,8 +22,15 @@ final class TodayModel {
             }
             state = try await session.api.today().class.map(Shown.ready) ?? .noClass
         } catch {
-            state = .failed(session.line(for: error, otherwise: "Today could not load. Check your connection and pull down to try again."))
+            let line = session.line(for: error, otherwise: "Today could not load. Check your connection and try again.")
+            if state != .failed(line) { announce(line) }
+            state = .failed(line)
         }
+    }
+
+    func retry(_ session: Session) async {
+        state = .loading
+        await load(session)
     }
 }
 
@@ -36,13 +43,19 @@ struct TodayView: View {
             VStack(alignment: .leading, spacing: 16) {
                 switch model.state {
                 case .loading:
-                    EmptyView()
+                    Loading {
+                        Bone(picture: true)
+                        Bone(height: 32)
+                        Bone(width: 200)
+                        Bone(width: 120, height: 48)
+                    }
                 case .notActive:
                     Text("Your membership is not active.").bodyText()
                     Button("Go to your account") { session.place = .account }
                         .buttonStyle(.primary)
-                case .notMember:
+                case .notMember(let me):
                     Text("You are not a member yet.").bodyText()
+                    SignedInAs(me: me)
                 case .noClass:
                     Text("No class for today yet.").bodyText()
                     browse
@@ -62,7 +75,7 @@ struct TodayView: View {
                     .accessibilityLabel("Play \(item.title)")
                     browse
                 case .failed(let line):
-                    Text(line).bodyText()
+                    ErrorBox(line: line) { Task { await model.retry(session) } }
                 }
             }
             .padding(16)

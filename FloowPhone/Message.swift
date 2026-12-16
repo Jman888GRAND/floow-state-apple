@@ -14,6 +14,8 @@ final class MessageModel {
     struct Wording {
         let own: [String: String]
         let otherwise: String
+        /// What VoiceOver hears once it has gone
+        let sent: String
     }
 
     static let classLines = Wording(own: Lines.with([
@@ -21,20 +23,21 @@ final class MessageModel {
         "email_unverified": "Messages need a confirmed email address on your account, so we can reply.",
         "rate_limited": "Too many messages sent. Try again later.",
         "demo_account": "This is the demo account, so it cannot send notes.",
-    ]), otherwise: "Your message could not be sent. Please try again.")
+    ]), otherwise: "Your message could not be sent. Please try again.",
+        sent: "Thanks for writing. A person will reply within one working day.")
 
     static let noteLines = Wording(own: Lines.account.merging([
         "body_invalid": "Write a note of up to 5,000 characters.",
         "rate_limited": "Too many notes sent. Try again later.",
         "demo_account": "This is the demo account, so it cannot send notes.",
-    ]) { $1 }, otherwise: Lines.generic)
+    ]) { $1 }, otherwise: Lines.generic, sent: "Thank you, we have your note.")
 
     /// `classId` nil sends a note to us.
     func send(_ session: Session, classId: String?, _ lines: Wording) async {
         errorLine = nil
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty, body.utf16.count <= 5000 else {
-            errorLine = lines.own["body_invalid"]
+            show(lines.own["body_invalid"], in: &errorLine)
             return
         }
         busy = true
@@ -43,8 +46,9 @@ final class MessageModel {
             _ = try await session.api.sendMessage(MessageRequest(kind: classId == nil ? .general : .class, classId: classId, body: body))
             text = ""
             sent = true
+            announce(lines.sent)
         } catch {
-            errorLine = session.line(for: error, lines.own, otherwise: lines.otherwise)
+            show(session.line(for: error, lines.own, otherwise: lines.otherwise), in: &errorLine)
         }
     }
 }
@@ -70,7 +74,7 @@ struct MessageField: View {
                 .padding(.vertical, 4)
                 .frame(minHeight: 128)
                 .background(Palette.field)
-                .overlay(Rectangle().stroke(Palette.lineStrong, lineWidth: 1))
+                .overlay(Rectangle().stroke(Palette.fieldEdge, lineWidth: 1))
                 .accessibilityLabel(label)
                 .focused($focused)
                 .task(id: focused) {
