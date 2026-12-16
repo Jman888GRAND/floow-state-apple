@@ -171,6 +171,15 @@ extension PhoneTests {
         #expect(session.place == .today)
     }
 
+    @Test func endScreenShowsTheNextClassWithItsPicture() async throws {
+        let (model, _, _) = try await makePlayer("c-strength-1")
+        await model.play()
+        await model.ended()
+        #expect(model.next?.id == "c-bi-1")
+        #expect(model.next?.thumbURL != nil)
+        #expect(model.next?.thumbURL == FixtureAPI.thumb("c-bi-1"))
+    }
+
     @Test func endScreenLeavesOutTodaysClassWhenItIsThisOne() async throws {
         let (model, _, _) = try await makePlayer("c-bi-1")
         await model.play()

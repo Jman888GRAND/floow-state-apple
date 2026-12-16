@@ -1034,4 +1034,76 @@ struct PhoneTests {
         }
         #expect(Format.signedInAs(shown) == "You are signed in as visitor@example.com.")
     }
+
+    // MARK: Pictures and Continue
+
+    @Test func eachPageGetsTheClassPictureFromTheAPI() async throws {
+        let session = Session.fixture(.member, token: "tok")
+        let today = TodayModel()
+        await today.load(session)
+        guard case .ready(let item) = today.state else {
+            Issue.record("Today shows \(today.state), not a class")
+            return
+        }
+        #expect(item.thumbURL == FixtureAPI.thumb("c-bi-1"))
+
+        let classes = ClassesModel()
+        await classes.load(session)
+        #expect(classes.classes.count == 6)
+        for item in classes.classes {
+            #expect(item.thumbURL != nil, "\(item.id)")
+            #expect(item.thumbURL == FixtureAPI.thumb(item.id), "\(item.id)")
+        }
+
+        let practice = PracticeModel()
+        await practice.load(session)
+        for row in practice.saved + practice.history {
+            #expect(row.item.thumbURL == FixtureAPI.thumb(row.item.id), "\(row.item.id)")
+        }
+
+        // The class page loads its class directly, as ClassDetail
+        let page = ClassPageModel(id: "c-strength-1")
+        await page.load(session, player: nil)
+        #expect(page.detail?.thumbURL == FixtureAPI.thumb("c-strength-1"))
+
+        // The stand-in's stills are drawn on the phone: none comes from the network
+        let still = try #require(FixtureAPI.thumb("c-strength-1"))
+        #expect(still.isFileURL)
+        #expect(FileManager.default.fileExists(atPath: still.path))
+    }
+
+    @Test func practiceMarksClassesLeftPartWay() async throws {
+        let session = Session.fixture(.member, token: "tok")
+        // Morning flow was left part way; Hips and walking has no place saved
+        _ = try await session.api.save(classId: "c-bi-1")
+        let model = PracticeModel()
+        await model.load(session)
+        #expect(model.saved.map(\.item.id) == ["c-bi-1", "c-bi-2"])
+        #expect(model.saved.map(\.before) == ["Continue", nil])
+        // Newest first: Continue on Morning flow's newest play only, and none on Long strength, played to its end
+        #expect(model.history.map(\.item.id) == ["c-bi-1", "c-strength-1", "c-bi-1"])
+        #expect(model.history.map(\.before) == [Format.date(1_797_600_000_000) + " · Continue",
+                                                Format.date(1_797_500_000_000),
+                                                Format.date(1_797_400_000_000)])
+    }
+
+    /// An API from before pictures and the finished flag: the pages still load, with grey blocks and no Continue marks.
+    @Test func anOlderAPIShowsNoPicturesAndNoContinueMarks() async throws {
+        let session = Session.fixture(.member, token: "tok")
+        FixtureAPI.oldShape()
+        _ = try await session.api.save(classId: "c-bi-1")
+        let model = PracticeModel()
+        await model.load(session)
+        #expect(model.failed == nil)
+        #expect(model.saved.map(\.item.id) == ["c-bi-1", "c-bi-2"])
+        #expect(model.saved.map(\.before) == [nil, nil])
+        #expect(model.history.map(\.before) == [Format.date(1_797_600_000_000), Format.date(1_797_500_000_000),
+                                                Format.date(1_797_400_000_000)])
+        #expect((model.saved + model.history).allSatisfy { $0.item.thumbURL == nil })
+
+        let page = ClassPageModel(id: "c-bi-1")
+        await page.load(session, player: nil)
+        #expect(page.loadError == nil)
+        #expect(page.detail?.thumbURL == nil)
+    }
 }

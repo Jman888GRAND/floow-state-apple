@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 // Every screen against the stand-in API (FLOOW_FIXTURES): a screenshot of each, and the reader-app rule over each
@@ -823,5 +824,145 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue(save.isHittable, "Save never came on screen")
         XCTAssertTrue(tv.isHittable, "Play on TV is not on screen with Save")
         try check(app, "21a Class buttons at accessibility XL")
+    }
+
+    // MARK: Pictures and Continue marks
+
+    /// The colour on screen at a point, as sRGB 0 to 255.
+    @MainActor
+    private func colour(_ app: XCUIApplication, at point: CGPoint) -> [Int] {
+        let image = app.screenshot().image
+        guard let cg = image.cgImage else { return [] }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        pixel.withUnsafeMutableBytes { bytes in
+            guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            // The image drawn so the pixel under the point lands on the context's one pixel
+            let x = (point.x * image.scale).rounded(.down)
+            let y = (point.y * image.scale).rounded(.down)
+            context.draw(cg, in: CGRect(x: -x, y: y + 1 - CGFloat(cg.height), width: CGFloat(cg.width), height: CGFloat(cg.height)))
+        }
+        return pixel.prefix(3).map(Int.init)
+    }
+
+    /// A class picture shows at the point: the stand-in's stills are dark at their edges, the grey block is light.
+    @MainActor
+    private func assertPicture(_ app: XCUIApplication, at point: CGPoint, _ name: String) {
+        let dark = NSPredicate { _, _ in (self.colour(app, at: point).max() ?? 255) < 140 }
+        let shown = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: dark, object: nil)], timeout: 5)
+        XCTAssertEqual(shown, .completed, "\(name): no picture at \(point), \(colour(app, at: point))")
+    }
+
+    /// The grey block, Palette.shade (#DCD5C8), shows at the point.
+    @MainActor
+    private func assertGrey(_ app: XCUIApplication, at point: CGPoint, _ name: String) {
+        let seen = colour(app, at: point)
+        XCTAssertEqual(seen.count, 3, name)
+        for (channel, grey) in zip(seen, [0xDC, 0xD5, 0xC8]) {
+            XCTAssertEqual(Double(channel), Double(grey), accuracy: 12, "\(name): not the grey block at \(point), \(seen)")
+        }
+    }
+
+    /// Each page shows its class pictures from the API, a picture that cannot load leaves the grey block, and Your
+    /// practice marks the class left part way.
+    @MainActor
+    func testClassPicturesAndContinueMarks() throws {
+        continueAfterFailure = false
+        let app = launch("member")
+        try signIn(app, "member@example.com", screenshots: false)
+
+        // Today: the picture sits 16pt above the class name
+        let todayName = element(app, "today").staticTexts["Morning flow"]
+        XCTAssertTrue(todayName.waitForExistence(timeout: 5))
+        assertPicture(app, at: CGPoint(x: todayName.frame.minX + 12, y: todayName.frame.minY - 28), "Today")
+        try check(app, "40 Today with pictures")
+
+        // Saved, so Your practice has a saved class left part way
+        app.buttons["Play Morning flow"].tap()
+        let save = app.buttons["Save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        save.tap()
+        XCTAssertTrue(app.buttons["Saved"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        app.tabBars.buttons["Classes"].tap()
+        let morning = element(app, "class.c-bi-1")
+        XCTAssertTrue(morning.waitForExistence(timeout: 5))
+        assertPicture(app, at: CGPoint(x: morning.frame.minX + 12, y: morning.frame.minY + 12), "Classes")
+        try check(app, "41 Classes with pictures")
+        // Bowl rest's still is missing on purpose (Fixtures.swift)
+        let bowl = element(app, "class.c-sound-1")
+        XCTAssertTrue(bowl.exists)
+        for _ in 0..<8 where !bowl.isHittable {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertGreaterThan(bowl.frame.minY, app.navigationBars.firstMatch.frame.maxY, "Bowl rest's picture is under the bar")
+        assertGrey(app, at: CGPoint(x: bowl.frame.minX + 12, y: bowl.frame.minY + 12), "Bowl rest")
+
+        app.tabBars.buttons["Your practice"].tap()
+        let hips = element(app, "class.c-bi-2")
+        XCTAssertTrue(hips.waitForExistence(timeout: 5))
+        assertPicture(app, at: CGPoint(x: hips.frame.minX + 12, y: hips.frame.midY), "Your practice")
+        // Morning flow: saved, and played twice
+        let rows = app.buttons.matching(identifier: "class.c-bi-1")
+        XCTAssertEqual(rows.count, 3)
+        let labels = rows.allElementsBoundByIndex.map(\.label)
+        XCTAssertEqual(labels.filter { $0.hasPrefix("Continue") }.count, 1, "Continue above the saved class: \(labels)")
+        XCTAssertEqual(labels.filter { $0.contains(" · Continue") }.count, 1, "Continue on the newest play only: \(labels)")
+        // Long strength was played to its end
+        XCTAssertFalse(element(app, "class.c-strength-1").label.contains("Continue"))
+        try check(app, "42 Your practice with pictures")
+
+        // The class page loads its class on its own
+        hips.tap()
+        let type = element(app, "class-page").staticTexts["Body Intelligence"]
+        XCTAssertTrue(type.waitForExistence(timeout: 5))
+        assertPicture(app, at: CGPoint(x: type.frame.minX + 12, y: type.frame.minY - 28), "Class page")
+        try check(app, "43 Class with picture")
+    }
+
+    /// The end card's next class has its picture, and its name on two lines at the largest text size rather than cut.
+    @MainActor
+    func testEndCardAtLargestText() throws {
+        continueAfterFailure = false
+        let app = launch("member", arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        try signIn(app, "member@example.com", screenshots: false)
+        app.tabBars.buttons["Classes"].tap()
+        let arrive = element(app, "class.c-breath-1")
+        XCTAssertTrue(arrive.waitForExistence(timeout: 5))
+        for _ in 0..<12 where !arrive.isHittable {
+            app.swipeUp(velocity: .slow)
+        }
+        arrive.tap()
+        let tv = app.buttons["Play on TV"]
+        XCTAssertTrue(tv.waitForExistence(timeout: 5))
+        for _ in 0..<8 where !tv.isHittable {
+            element(app, "class-page").swipeUp(velocity: .slow)
+        }
+        tv.tap()
+        let chromecast = app.buttons["Chromecast"]
+        XCTAssertTrue(chromecast.waitForExistence(timeout: 5))
+        chromecast.tap()
+
+        // Arrive plays to its end on the stand-in TV; Morning flow, today's class, is next
+        let end = element(app, "end-screen")
+        XCTAssertTrue(end.staticTexts["Next time"].waitForExistence(timeout: 40))
+        let name = end.staticTexts["Morning flow"]
+        let meta = end.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Spine'")).firstMatch
+        XCTAssertTrue(name.exists)
+        XCTAssertTrue(meta.exists)
+        for _ in 0..<6 where !(name.isHittable && meta.isHittable) {
+            end.swipeUp(velocity: .slow)
+        }
+        // One line of the name is under 1.5 times its font size, two lines over 2
+        let size = UIFontMetrics(forTextStyle: .headline).scaledValue(
+            for: 18, compatibleWith: UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge))
+        XCTAssertGreaterThan(name.frame.height, 1.8 * size, "the name is cut to one line")
+        XCTAssertLessThan(name.frame.height, 3.2 * size, "the name takes more than two lines")
+        XCTAssertLessThanOrEqual(name.frame.maxX, app.windows.firstMatch.frame.width - 15, "the name runs past the margin")
+        // The picture sits at the card's left, level with the middle of the name and its details
+        assertPicture(app, at: CGPoint(x: name.frame.minX - 16 - 84, y: (name.frame.minY + meta.frame.maxY) / 2), "End card")
+        try check(app, "44 End card at accessibility XXXL")
     }
 }

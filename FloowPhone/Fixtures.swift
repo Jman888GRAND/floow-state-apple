@@ -2,6 +2,7 @@
 import AVFoundation
 import FloowKit
 import Foundation
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -60,6 +61,7 @@ final class FixtureAPI: URLProtocol {
         var email = "member@example.com"
         var codeLimit: CodeLimit?
         var codeRequestsLimited = false
+        var oldShape = false
     }
 
     private static let state = State()
@@ -89,7 +91,13 @@ final class FixtureAPI: URLProtocol {
             state.email = "member@example.com"
             state.codeLimit = nil
             state.codeRequestsLimited = false
+            state.oldShape = false
         }
+    }
+
+    /// Answers as the API did before class pictures and the finished flag: no thumb_url, and progress without finished.
+    static func oldShape() {
+        state.lock.withLock { state.oldShape = true }
     }
 
     /// The class plays for an account without access, as a per-account class grant will allow.
@@ -271,17 +279,23 @@ final class FixtureAPI: URLProtocol {
         case ("GET", "/api/me"):
             return (200, me(s.scenario, email: s.email))
         case ("GET", "/api/today"):
-            return (200, #"{"class":\#(summary(classes[0]))}"#)
+            return (200, #"{"class":\#(summary(classes[0], old: s.oldShape))}"#)
         case ("GET", "/api/classes"):
-            return (200, #"{"classes":[\#(classes.map(summary).joined(separator: ","))]}"#)
+            return (200, #"{"classes":[\#(classes.map { summary($0, old: s.oldShape) }.joined(separator: ","))]}"#)
         case ("GET", _) where path.hasPrefix("/api/classes/"):
             guard let item = classes.first(where: { "/api/classes/\($0.id)" == path }) else {
                 return (404, #"{"error":"class_unknown"}"#)
             }
-            return (200, detail(item))
+            return (200, detail(item, old: s.oldShape))
         case ("GET", "/api/practice"):
             let saved = s.saved.sorted().map { "\"\($0)\"" }.joined(separator: ",")
-            return (200, #"{"history":[{"play_id":"p-1","class_id":"c-strength-1","started_at":1797500000000,"played_ms":1500000,"completed":true}],"saved":[\#(saved)],"progress":[]}"#)
+            let left = progress.sorted { $0.key < $1.key }.map { id, place in
+                let finished = s.oldShape ? "" : #","finished":\#(place.finished)"#
+                return #"{"class_id":"\#(id)","position_ms":\#(place.ms)\#(finished)}"#
+            }
+            // Morning flow twice, the newer play left part way
+            let history = #"[{"play_id":"p-3","class_id":"c-bi-1","started_at":1797600000000,"played_ms":754000,"completed":false},{"play_id":"p-1","class_id":"c-strength-1","started_at":1797500000000,"played_ms":1500000,"completed":true},{"play_id":"p-2","class_id":"c-bi-1","started_at":1797400000000,"played_ms":300000,"completed":false}]"#
+            return (200, #"{"history":\#(history),"saved":[\#(saved)],"progress":[\#(left.joined(separator: ","))]}"#)
         case ("PUT", _) where path.hasPrefix("/api/saved/"):
             if demo { return refused }
             s.saved.insert(String(path.dropFirst("/api/saved/".count)))
@@ -311,7 +325,10 @@ final class FixtureAPI: URLProtocol {
             if let classId, !classes.contains(where: { $0.id == classId }) { return (404, #"{"error":"class_unknown"}"#) }
             return (201, #"{"id":"msg-\#(s.requests.count)"}"#)
         case ("GET", _) where path.hasPrefix("/api/progress/"):
-            return (200, progress[String(path.dropFirst("/api/progress/".count))] ?? #"{"position_ms":null,"finished":false}"#)
+            guard let place = progress[String(path.dropFirst("/api/progress/".count))] else {
+                return (200, #"{"position_ms":null,"finished":false}"#)
+            }
+            return (200, #"{"position_ms":\#(place.ms),"finished":\#(place.finished)}"#)
         case ("POST", _) where path.hasPrefix("/api/play/"):
             let id = String(path.dropFirst("/api/play/".count))
             if [.lapsed, .visitor, .appleOnly].contains(s.scenario) && !s.granted.contains(id) { return (403, #"{"error":"no_access"}"#) }
@@ -362,31 +379,63 @@ final class FixtureAPI: URLProtocol {
     ]
 
     /// Morning flow was left part way; Long strength was played to its end.
-    private static let progress = [
-        "c-bi-1": #"{"position_ms":754000,"finished":false}"#,
-        "c-strength-1": #"{"position_ms":2700000,"finished":true}"#,
+    private static let progress: [String: (ms: Int, finished: Bool)] = [
+        "c-bi-1": (754_000, false),
+        "c-strength-1": (2_700_000, true),
     ]
 
     /// The classes as the app decodes them.
     static var classList: [ClassSummary] {
-        let json = #"{"classes":[\#(classes.map(summary).joined(separator: ","))]}"#
+        let json = #"{"classes":[\#(classes.map { summary($0) }.joined(separator: ","))]}"#
         return (try? JSONDecoder().decode(ClassesResponse.self, from: Data(json.utf8)).classes) ?? []
+    }
+
+    /// Each class type's still: dark, so the UI tests can tell it from the light grey block, at least at its left edge
+    private static let stillColours: [String: UInt32] = ["body_intelligence": 0x4F6B5D, "strength": 0x6B4F3F, "breathwork": 0x3F556B]
+
+    /// Plain stills drawn here into the app's temporary folder, so no picture comes from the network: one per class
+    /// type, with no people and no brand. Sound has none drawn, so its picture fails to load.
+    private static let stills: URL = {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("floow-stills", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (type, hex) in stillColours {
+            guard let context = CGContext(data: nil, width: 640, height: 360, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+            context.setFillColor(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                                 blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: 640, height: 360))
+            context.setFillColor(gray: 1, alpha: 0.2)
+            context.fillEllipse(in: CGRect(x: 300, y: 80, width: 200, height: 200))
+            let url = folder.appendingPathComponent("\(type).png")
+            guard let image = context.makeImage(),
+                  let file = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { continue }
+            CGImageDestinationAddImage(file, image, nil)
+            CGImageDestinationFinalize(file)
+        }
+        return folder
+    }()
+
+    /// The picture the stand-in API gives a class
+    static func thumb(_ id: String) -> URL? {
+        classes.first { $0.id == id }.map { stills.appendingPathComponent("\($0.type).png") }
     }
 
     private static func quoted(_ value: String?) -> String {
         value.map { "\"\($0)\"" } ?? "null"
     }
 
-    private static func fields(_ c: Item) -> String {
-        #""id":"\#(c.id)","title":"\#(c.title)","type":"\#(c.type)","body_area":\#(quoted(c.area)),"duration_s":\#(c.seconds.map { String($0) } ?? "null"),"kit":\#(quoted(c.kit)),"published_at":\#(c.published)"#
+    private static func fields(_ c: Item, old: Bool) -> String {
+        let picture = old ? "" : thumb(c.id).map { #","thumb_url":"\#($0.absoluteString)""# } ?? ""
+        return #""id":"\#(c.id)","title":"\#(c.title)","type":"\#(c.type)","body_area":\#(quoted(c.area)),"duration_s":\#(c.seconds.map { String($0) } ?? "null"),"kit":\#(quoted(c.kit)),"published_at":\#(c.published)\#(picture)"#
     }
 
-    private static func summary(_ c: Item) -> String {
-        "{\(fields(c))}"
+    private static func summary(_ c: Item, old: Bool = false) -> String {
+        "{\(fields(c, old: old))}"
     }
 
-    private static func detail(_ c: Item) -> String {
-        #"{\#(fields(c)),"description":"Slow, steady work, at your own pace.","series_ids":[]}"#
+    private static func detail(_ c: Item, old: Bool) -> String {
+        #"{\#(fields(c, old: old)),"description":"Slow, steady work, at your own pace.","series_ids":[]}"#
     }
 
     private struct SignedInDevice: Sendable {
