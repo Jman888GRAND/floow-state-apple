@@ -114,7 +114,7 @@ struct ClassView: View {
         }
         // One modifier whose value only changes with the screen: one inside each branch kept the end screen redrawing
         .toolbar(fullScreen ? .hidden : .automatic, for: .navigationBar, .tabBar)
-        .sheet(isPresented: $choosingTv, onDismiss: playPicked) {
+        .sheet(isPresented: $choosingTv, onDismiss: { playPicked() }) {
             ChooseTv(rows: session.tv?.rows(airPlay: AirPlay.link.available) ?? []) { row in
                 picked = row
                 choosingTv = false
