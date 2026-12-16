@@ -718,6 +718,9 @@ final class ScreenTests: XCTestCase {
         let airPlay = app.buttons["Apple TV (AirPlay)"]
         XCTAssertTrue(chromecast.exists, "Chromecast")
         XCTAssertTrue(airPlay.exists, "Apple TV (AirPlay)")
+        // The sheet grows into place: its rows are measured once it has settled
+        let settled = NSPredicate { _, _ in chromecast.frame.height >= 56 && airPlay.frame.height >= 56 }
+        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: nil)], timeout: 5)
         XCTAssertGreaterThanOrEqual(chromecast.frame.height, 56, "the Chromecast row is under 56pt")
         XCTAssertGreaterThanOrEqual(airPlay.frame.height, 56, "the AirPlay row is under 56pt")
         try check(app, "34 Choose a TV")
