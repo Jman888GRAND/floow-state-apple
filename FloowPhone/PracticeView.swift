@@ -16,7 +16,7 @@ final class PracticeModel {
             let (mine, all) = try await (practice, library)
             let byId = Dictionary(all.classes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             // Left part way, as the website has it. An older API sends no finished flag: not known, so no mark.
-            let unfinished = Set(mine.progress.filter { _ in false }.map(\.classId))
+            let unfinished = Set(mine.progress.filter { $0.finished == false && $0.positionMs >= 1000 }.map(\.classId))
             saved = mine.saved.compactMap { id in
                 byId[id].map { ClassRow(before: unfinished.contains(id) ? "Continue" : nil, item: $0) }
             }
