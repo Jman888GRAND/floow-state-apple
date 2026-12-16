@@ -131,7 +131,7 @@ final class ScreenTests: XCTestCase {
         }
         try check(app, "05 Class type filter")
         app.buttons["Strength"].tap()
-        app.buttons["Show classes"].tap()
+        app.buttons["Show 2 classes"].tap()
         let strength = element(app, "class.c-strength-1")
         XCTAssertTrue(strength.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Remove Strength"].exists)
@@ -181,8 +181,8 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue(app.buttons["Delete my account"].waitForExistence(timeout: 5))
         // The paid time and the alternative, as plain text with no button or link
         XCTAssertTrue(app.staticTexts["Your membership is paid until 14 January."].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Cancel instead and keep watching until 14 January"].exists)
-        XCTAssertFalse(app.buttons["Cancel instead and keep watching until 14 January"].exists)
+        XCTAssertTrue(app.staticTexts["If you cancel instead, you keep watching until 14 January and your class history is kept."].exists)
+        XCTAssertFalse(app.buttons["If you cancel instead, you keep watching until 14 January and your class history is kept."].exists)
         XCTAssertFalse(app.links.firstMatch.exists)
         try check(app, "10 Delete account")
     }
@@ -235,7 +235,7 @@ final class ScreenTests: XCTestCase {
         app.buttons["Class type"].tap()
         XCTAssertTrue(app.buttons["Breathwork"].waitForExistence(timeout: 5))
         app.buttons["Breathwork"].tap()
-        app.buttons["Show classes"].tap()
+        app.buttons["Show 1 class"].tap()
         let arrive = element(app, "class.c-breath-1")
         XCTAssertTrue(arrive.waitForExistence(timeout: 5))
         arrive.tap()
@@ -321,23 +321,23 @@ final class ScreenTests: XCTestCase {
                                      ("Body area", "Spine", "04b Body area filter"),
                                      ("Equipment", "Mat", "04c Equipment filter")] {
             app.buttons[name].tap()
-            XCTAssertTrue(app.buttons["Show classes"].waitForExistence(timeout: 5), name)
+            XCTAssertTrue(app.buttons["Show 6 classes"].waitForExistence(timeout: 5), name)
             XCTAssertTrue(app.buttons[option].exists, option)
             try check(app, shot)
-            app.buttons["Show classes"].tap()
-            XCTAssertTrue(app.buttons["Show classes"].waitForNonExistence(timeout: 5), name)
+            app.buttons["Show 6 classes"].tap()
+            XCTAssertTrue(app.buttons["Show 6 classes"].waitForNonExistence(timeout: 5), name)
         }
 
         // Strength classes for the spine: there are none
         app.buttons["Class type"].tap()
         XCTAssertTrue(app.buttons["Strength"].waitForExistence(timeout: 5))
         app.buttons["Strength"].tap()
-        app.buttons["Show classes"].tap()
-        XCTAssertTrue(app.buttons["Show classes"].waitForNonExistence(timeout: 5))
+        app.buttons["Show 2 classes"].tap()
+        XCTAssertTrue(app.buttons["Show 2 classes"].waitForNonExistence(timeout: 5))
         app.buttons["Body area"].tap()
         XCTAssertTrue(app.buttons["Spine"].waitForExistence(timeout: 5))
         app.buttons["Spine"].tap()
-        app.buttons["Show classes"].tap()
+        app.buttons["Show 0 classes"].tap()
         XCTAssertTrue(app.staticTexts["No classes match these filters"].waitForExistence(timeout: 5))
         try check(app, "06a Classes no match")
     }
@@ -365,7 +365,7 @@ final class ScreenTests: XCTestCase {
         app.buttons["Sign in"].tap()
         XCTAssertTrue(element(app, "today").waitForExistence(timeout: 5))
         app.tabBars.buttons["Classes"].tap()
-        XCTAssertTrue(app.staticTexts["Classes could not load. Check your connection and pull down to try again."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Classes could not load. Check your connection and try again."].waitForExistence(timeout: 5))
         try check(app, "20 No network")
     }
 
@@ -425,7 +425,7 @@ final class ScreenTests: XCTestCase {
         app.tabBars.buttons["Account"].tap()
         XCTAssertTrue(app.buttons["Delete account"].waitForExistence(timeout: 5))
         app.buttons["Delete account"].tap()
-        XCTAssertTrue(app.staticTexts["We could not check whether you have paid time left. Try again."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["We could not check whether you have paid time left."].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Try again"].exists)
         XCTAssertFalse(app.buttons["Delete my account"].isEnabled)
         try check(app, "10a Delete account, paid time not loaded")
@@ -450,10 +450,248 @@ final class ScreenTests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.tabBars.buttons["Account"].tap()
         XCTAssertTrue(app.staticTexts["Your membership is active."].waitForExistence(timeout: 5))
-        // The address stays on one line: about the height of the one-line "This device" in a smaller size, not two lines
+        // The address wraps to at most two lines at full size and is not cut: against the one-line "This device" in a
+        // smaller size, more than one line and under three, inside the page's margins
         let email = app.staticTexts[address]
         XCTAssertTrue(email.exists)
-        XCTAssertLessThan(email.frame.height, 1.8 * app.staticTexts["This device"].frame.height, "the address wraps")
+        let line = app.staticTexts["This device"].frame.height
+        XCTAssertGreaterThan(email.frame.height, 1.5 * line, "the address is squeezed onto one line")
+        XCTAssertLessThan(email.frame.height, 2.8 * line, "the address takes more than two lines")
+        XCTAssertLessThanOrEqual(email.frame.maxX, app.windows.firstMatch.frame.width - 15, "the address runs past the margin")
         try check(app, "22 Account at accessibility XL")
+    }
+
+    /// Signs in with a code and waits for Today, whatever Today then shows.
+    @MainActor
+    private func enter(_ app: XCUIApplication, _ address: String) {
+        let email = app.textFields["Email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 20))
+        email.tap()
+        email.typeText(address)
+        app.buttons["Send code"].tap()
+        let code = app.textFields["Code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 5))
+        code.tap()
+        code.typeText("123456")
+        app.buttons["Sign in"].tap()
+        XCTAssertTrue(element(app, "today").waitForExistence(timeout: 5))
+    }
+
+    /// The tab bar: each place's symbol above its name, and the chosen one selected.
+    @MainActor
+    func testTabBar() throws {
+        continueAfterFailure = false
+        let app = launch("member")
+        try signIn(app, "member@example.com", screenshots: false)
+        let places = ["Today", "Classes", "Your practice", "Account"]
+        XCTAssertTrue(app.tabBars.buttons["Today"].isSelected)
+        for place in places.dropFirst() + ["Today"] {
+            let tab = app.tabBars.buttons[place]
+            tab.tap()
+            XCTAssertTrue(tab.waitForExistence(timeout: 5), place)
+            XCTAssertTrue(tab.isSelected, "\(place) is not selected")
+            for other in places where other != place {
+                XCTAssertFalse(app.tabBars.buttons[other].isSelected, "\(other) is selected too")
+            }
+        }
+        try check(app, "03a Tab bar")
+    }
+
+    /// While the API answers, each page shows placeholder shapes in its own layout, then the page.
+    @MainActor
+    func testLoadingScreens() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["FLOOW_FIXTURES"] = "member"
+        app.launchEnvironment["FLOOW_SLOW"] = "/api/me,/api/classes,/api/practice"
+        app.launch()
+        enter(app, "member@example.com")
+        let loading = element(app, "loading")
+
+        XCTAssertTrue(loading.waitForExistence(timeout: 5), "Today")
+        try check(app, "23 Today loading")
+        XCTAssertTrue(app.buttons["Play Morning flow"].waitForExistence(timeout: 20))
+        XCTAssertFalse(loading.exists)
+
+        app.buttons["Play Morning flow"].tap()
+        XCTAssertTrue(element(app, "class-page").waitForExistence(timeout: 5))
+        XCTAssertTrue(loading.waitForExistence(timeout: 5), "class page")
+        try check(app, "24 Class loading")
+        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 20))
+        XCTAssertFalse(loading.exists)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        for (place, shown, shot) in [("Classes", "class.c-bi-1", "25 Classes loading"),
+                                     ("Your practice", "class.c-bi-2", "26 Your practice loading")] {
+            app.tabBars.buttons[place].tap()
+            XCTAssertTrue(loading.waitForExistence(timeout: 5), place)
+            try check(app, shot)
+            XCTAssertTrue(element(app, shown).waitForExistence(timeout: 20), place)
+            XCTAssertFalse(loading.exists, place)
+        }
+
+        app.tabBars.buttons["Account"].tap()
+        XCTAssertTrue(loading.waitForExistence(timeout: 5), "Account")
+        try check(app, "27 Account loading")
+        XCTAssertTrue(app.staticTexts["Your membership is active."].waitForExistence(timeout: 20))
+        XCTAssertFalse(loading.exists)
+    }
+
+    /// A page that cannot load says so in the error box, with Try again inside it.
+    @MainActor
+    private func assertError(_ app: XCUIApplication, _ line: String, _ shot: String) throws {
+        XCTAssertTrue(app.staticTexts[line].waitForExistence(timeout: 5), line)
+        let retry = app.buttons["Try again"]
+        XCTAssertTrue(retry.exists, "no Try again under \(line)")
+        XCTAssertGreaterThan(retry.frame.minY, app.staticTexts[line].frame.maxY, "Try again is not under \(line)")
+        try check(app, shot)
+        // Still offline: the page tries again and says so again
+        retry.tap()
+        XCTAssertTrue(app.staticTexts[line].waitForExistence(timeout: 5), line)
+        XCTAssertTrue(app.buttons["Try again"].exists)
+    }
+
+    @MainActor
+    func testPageErrors() throws {
+        continueAfterFailure = false
+        let app = launch("member", offline: "/api/me,/api/practice")
+        enter(app, "member@example.com")
+        try assertError(app, "Today could not load. Check your connection and try again.", "28 Today error")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'pull down'")).firstMatch.exists)
+
+        app.tabBars.buttons["Classes"].tap()
+        let morning = element(app, "class.c-bi-1")
+        XCTAssertTrue(morning.waitForExistence(timeout: 5))
+        morning.tap()
+        XCTAssertTrue(element(app, "class-page").waitForExistence(timeout: 5))
+        try assertError(app, "This class could not load. Check your connection and try again.", "29 Class error")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        app.tabBars.buttons["Your practice"].tap()
+        try assertError(app, "Your practice could not load. Check your connection and try again.", "30 Your practice error")
+
+        app.tabBars.buttons["Account"].tap()
+        try assertError(app, "Your account could not load. Check your connection and try again.", "31 Account error")
+    }
+
+    /// The devices list could not load; and what deleting the account means.
+    @MainActor
+    func testAccountErrorsAndDeleteWording() throws {
+        continueAfterFailure = false
+        let app = launch("member", offline: "/api/account/devices")
+        try signIn(app, "member@example.com", screenshots: false)
+        app.tabBars.buttons["Account"].tap()
+        XCTAssertTrue(app.staticTexts["Your membership is active."].waitForExistence(timeout: 5))
+        try assertError(app, "Your devices could not load. Check your connection and try again.", "32 Devices error")
+
+        // No grey line under Write to us
+        XCTAssertFalse(app.staticTexts["About a class? Use \"Message Florence about this class\" on the class page."].exists)
+
+        app.buttons["Delete account"].tap()
+        XCTAssertTrue(app.buttons["Delete my account"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Your membership is paid until 14 January."].waitForExistence(timeout: 5))
+        let instead = "If you cancel instead, you keep watching until 14 January and your class history is kept."
+        XCTAssertTrue(app.staticTexts[instead].exists)
+        XCTAssertFalse(app.buttons[instead].exists)
+        XCTAssertTrue(app.staticTexts["Deleting also stops your payments."].exists)
+        XCTAssertFalse(app.links.firstMatch.exists)
+        try check(app, "10b Delete account, payments stop")
+    }
+
+    /// The filter sheet counts the classes it will show as boxes are ticked; no match leaves one Clear all.
+    @MainActor
+    func testFilterCounts() throws {
+        continueAfterFailure = false
+        let app = launch("member")
+        try signIn(app, "member@example.com", screenshots: false)
+        app.tabBars.buttons["Classes"].tap()
+        XCTAssertTrue(element(app, "class.c-bi-1").waitForExistence(timeout: 5))
+
+        app.buttons["Class type"].tap()
+        XCTAssertTrue(app.buttons["Show 6 classes"].waitForExistence(timeout: 5))
+        app.buttons["Strength"].tap()
+        XCTAssertTrue(app.buttons["Show 2 classes"].waitForExistence(timeout: 5))
+        app.buttons["Breathwork"].tap()
+        XCTAssertTrue(app.buttons["Show 3 classes"].waitForExistence(timeout: 5))
+        try check(app, "05a Class type filter, counted")
+        app.buttons["Show 3 classes"].tap()
+        XCTAssertTrue(element(app, "class.c-breath-1").waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["Class type"].value as? String, "2 selected")
+        XCTAssertEqual(app.buttons["Length"].value as? String ?? "", "")
+
+        app.buttons["Body area"].tap()
+        XCTAssertTrue(app.buttons["Spine"].waitForExistence(timeout: 5))
+        app.buttons["Spine"].tap()
+        XCTAssertTrue(app.buttons["Show 0 classes"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Show 0 classes"].isEnabled)
+        app.buttons["Show 0 classes"].tap()
+        XCTAssertTrue(app.staticTexts["No classes match these filters"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Clear all'")).count, 1)
+        try check(app, "06b Classes no match, one Clear all")
+        app.buttons["Clear all"].tap()
+        XCTAssertTrue(element(app, "class.c-bi-1").waitForExistence(timeout: 5))
+    }
+
+    /// Someone without a membership sees which account they are signed in to, and can sign in with another email.
+    @MainActor
+    private func checkSignedInAs(_ scenario: String, _ address: String, _ line: String, _ shots: String) throws {
+        continueAfterFailure = false
+        let app = launch(scenario)
+        try signIn(app, address, screenshots: false, today: "You are not a member yet.")
+        XCTAssertTrue(app.staticTexts[line].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Use a different email"].exists)
+        try check(app, "\(shots)a Non-member Today")
+
+        app.tabBars.buttons["Classes"].tap()
+        let morning = element(app, "class.c-bi-1")
+        XCTAssertTrue(morning.waitForExistence(timeout: 5))
+        morning.tap()
+        XCTAssertTrue(app.staticTexts["Classes play for members."].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[line].exists)
+        XCTAssertFalse(app.links.firstMatch.exists)
+        try check(app, "\(shots)b Non-member class")
+
+        app.buttons["Use a different email"].tap()
+        XCTAssertTrue(app.textFields["Email"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testNonMemberWithEmailCanUseAnother() throws {
+        try checkSignedInAs("visitor", "visitor@example.com", "You are signed in as visitor@example.com.", "17")
+    }
+
+    @MainActor
+    func testNonMemberWithAppleOnlyCanUseAnEmail() throws {
+        try checkSignedInAs("appleOnly", "apple@example.com", "You are signed in with Apple.", "17c")
+    }
+
+    @MainActor
+    func testDemoSaveSaysWhy() throws {
+        continueAfterFailure = false
+        let app = launch("demo")
+        try signIn(app, "demo@example.com", screenshots: false)
+        app.buttons["Play Morning flow"].tap()
+        XCTAssertTrue(app.staticTexts["This is the demo account, so it cannot save classes."].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Save"].isEnabled)
+        try check(app, "11a Demo class, Save says why")
+    }
+
+    /// At accessibility sizes Play on TV and Save each take the full width, one above the other.
+    @MainActor
+    func testLargeTextClassButtonsStack() throws {
+        continueAfterFailure = false
+        let app = launch("member", arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
+        try signIn(app, "member@example.com", screenshots: false)
+        let open = app.buttons["Play Morning flow"]
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: open)
+        XCTAssertEqual(XCTWaiter.wait(for: [hittable], timeout: 5), .completed)
+        open.tap()
+        let tv = app.buttons["Play on TV"]
+        let save = app.buttons["Save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        assertFullWidth(app, tv, "Play on TV")
+        assertFullWidth(app, save, "Save")
+        XCTAssertLessThanOrEqual(tv.frame.maxY, save.frame.minY, "Play on TV is not above Save")
+        try check(app, "21a Class buttons at accessibility XL")
     }
 }

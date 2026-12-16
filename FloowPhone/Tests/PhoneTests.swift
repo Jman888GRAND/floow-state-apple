@@ -573,7 +573,7 @@ struct PhoneTests {
         await model.load(session)
         #expect(model.loadError == nil)
         #expect(model.me?.email == "member@example.com")
-        #expect(model.devicesError == "Your devices could not load. Check your connection and pull down to try again.")
+        #expect(model.devicesError == "Your devices could not load. Check your connection and try again.")
     }
 
     @Test func signingOutADeviceDropsItFromTheList() async throws {
@@ -647,7 +647,7 @@ struct PhoneTests {
         let model = DeleteAccountModel()
         await model.preview(session)
         #expect(model.previewLines == ["Your membership is paid until 14 January.",
-                                       "Cancel instead and keep watching until 14 January"])
+                                       "If you cancel instead, you keep watching until 14 January and your class history is kept."])
         #expect(model.canDelete)
         #expect(FixtureAPI.requests.map(\.path) == ["/api/account/delete"])
         #expect(body(FixtureAPI.requests.first) == [:] as NSDictionary)
@@ -671,14 +671,14 @@ struct PhoneTests {
         let model = DeleteAccountModel()
         #expect(!model.canDelete)
         await model.preview(session)
-        #expect(model.previewLines == ["We could not check whether you have paid time left. Try again."])
+        #expect(model.previewLines == ["We could not check whether you have paid time left."])
         #expect(model.previewFailed)
         #expect(!model.canDelete)
 
         FixtureAPI.online("/api/account/delete")
         await model.preview(session)
         #expect(model.previewLines == ["Your membership is paid until 14 January.",
-                                       "Cancel instead and keep watching until 14 January"])
+                                       "If you cancel instead, you keep watching until 14 January and your class history is kept."])
         #expect(!model.previewFailed)
         #expect(model.canDelete)
         await model.delete(session, me: me)
@@ -701,5 +701,192 @@ struct PhoneTests {
         let model = AccountModel()
         await model.load(session)
         #expect(model.planLines == ["Your membership has ended.", "Your class history is kept if you come back."])
+    }
+
+    // MARK: Errors and confirmations for VoiceOver
+
+    /// Words a reader app does not show, as the UI tests check on every screen.
+    private static let banned = ["buy", "price", "$", "subscribe", "join", "sign up", "trial", "free", "charged", "http", "www."]
+
+    private func expectReaderSafe(_ lines: [String]) {
+        for line in lines {
+            for word in Self.banned where line.lowercased().contains(word) {
+                Issue.record("\"\(line)\" has \"\(word)\"")
+            }
+        }
+    }
+
+    /// Swaps VoiceOver's announcer for a list of what it was asked to say; `stop` puts the real one back.
+    private func listen() -> (Spoken, stop: @MainActor () -> Void) {
+        let spoken = Spoken()
+        let real = announcer
+        announcer = { spoken.lines.append($0) }
+        return (spoken, { announcer = real })
+    }
+
+    @Test func pageLoadErrorsUseTheWebsitesWordsAndAreAnnouncedWhenTheyAppear() async {
+        let (spoken, stop) = listen()
+        defer { stop() }
+        let session = Session.fixture(.member, token: "tok")
+        for path in ["/api/me", "/api/classes", "/api/practice", "/api/account/devices"] { FixtureAPI.offline(path) }
+
+        // Each loads twice: the line is still up after the second failure, so it is not read again
+        let today = TodayModel()
+        await today.load(session)
+        await today.load(session)
+        #expect(today.state == .failed("Today could not load. Check your connection and try again."))
+        let classes = ClassesModel()
+        await classes.load(session)
+        await classes.load(session)
+        #expect(classes.failed == "Classes could not load. Check your connection and try again.")
+        let practice = PracticeModel()
+        await practice.load(session)
+        await practice.load(session)
+        #expect(practice.failed == "Your practice could not load. Check your connection and try again.")
+        let account = AccountModel()
+        await account.load(session)
+        await account.load(session)
+        #expect(account.loadError == "Your account could not load. Check your connection and try again.")
+        #expect(account.devicesError == "Your devices could not load. Check your connection and try again.")
+        let page = ClassPageModel(id: "c-bi-1")
+        await page.load(session, player: nil)
+        await page.load(session, player: nil)
+        #expect(page.loadError == "This class could not load. Check your connection and try again.")
+
+        #expect(spoken.lines == [
+            "Today could not load. Check your connection and try again.",
+            "Classes could not load. Check your connection and try again.",
+            "Your practice could not load. Check your connection and try again.",
+            "Your account could not load. Check your connection and try again.",
+            "Your devices could not load. Check your connection and try again.",
+            "This class could not load. Check your connection and try again.",
+        ])
+        expectReaderSafe(spoken.lines)
+    }
+
+    @Test func savingAndRemovingAClassAreAnnounced() async {
+        let (spoken, stop) = listen()
+        defer { stop() }
+        let session = Session.fixture(.member, token: "tok")
+        let page = ClassPageModel(id: "c-bi-1")
+        await page.load(session, player: nil)
+        #expect(!page.saved)
+        await page.toggleSave(session)
+        #expect(page.saved)
+        await page.toggleSave(session)
+        #expect(!page.saved)
+        FixtureAPI.offline("/api/saved/c-bi-1")
+        await page.toggleSave(session)
+        #expect(page.saveError == "This class could not be saved. Try again.")
+        #expect(spoken.lines == ["This class is saved.", "This class is no longer saved.", "This class could not be saved. Try again."])
+        expectReaderSafe(spoken.lines)
+    }
+
+    @Test func messagesSayWhetherTheyWereSent() async {
+        let (spoken, stop) = listen()
+        defer { stop() }
+        let session = Session.fixture(.member, token: "tok")
+        let message = MessageModel()
+        message.text = "   "
+        await message.send(session, classId: "c-bi-1", MessageModel.classLines)
+        message.text = "How deep should the hold go?"
+        await message.send(session, classId: "c-bi-1", MessageModel.classLines)
+        let note = MessageModel()
+        note.text = "Hello"
+        await note.send(session, classId: nil, MessageModel.noteLines)
+        #expect(spoken.lines == [
+            "Write a message of up to 5,000 characters.",
+            "Thanks for writing. A person will reply within one working day.",
+            "Thank you, we have your note.",
+        ])
+        expectReaderSafe(spoken.lines)
+    }
+
+    @Test func signingOutADeviceSaysSo() async throws {
+        let (spoken, stop) = listen()
+        defer { stop() }
+        let session = Session.fixture(.member, token: "tok")
+        let model = AccountModel()
+        await model.load(session)
+        let web = try #require(model.devices.first { $0.id == "s-web" })
+        let tv = try #require(model.devices.first { $0.id == "s-tv" })
+        await model.signOut(device: web, session)
+        FixtureAPI.offline("/api/account/devices/s-tv")
+        await model.signOut(device: tv, session)
+        #expect(model.devicesError == Lines.generic)
+        #expect(spoken.lines == ["Web browser is signed out.", "Something went wrong. Please try again."])
+        expectReaderSafe(spoken.lines)
+    }
+
+    @Test func deleteAccountErrorsAreAnnounced() async throws {
+        let (spoken, stop) = listen()
+        defer { stop() }
+        let session = Session.fixture(.member, token: "tok")
+        FixtureAPI.offline("/api/account/delete")
+        await DeleteAccountModel().preview(session)
+        let demo = Session.fixture(.demo, token: "tok")
+        let account = AccountModel()
+        await account.load(demo)
+        await DeleteAccountModel().delete(demo, me: try #require(account.me))
+        #expect(spoken.lines == ["We could not check whether you have paid time left.",
+                                 "This is the demo account, so it cannot be changed."])
+        expectReaderSafe(spoken.lines)
+    }
+
+    private static let stepUpTooManyTries =
+        "Too many wrong codes. Choose Not now and start again for a new code. If that one does not work either, try again in an hour."
+
+    /// Starts a device sign-out that wants a step-up, and waits for the sheet.
+    private func stepUpShown(_ session: Session, me: Me) async throws -> Task<Void, Never> {
+        FixtureAPI.askForStepUp()
+        let signOut = Task { @MainActor in
+            _ = try? await session.stepUp.guarded(session, me: me) { try await session.api.signOutDevice(sessionId: "s-web") }
+        }
+        for _ in 0..<500 where !session.stepUp.shown {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(session.stepUp.shown)
+        return signOut
+    }
+
+    @Test func stepUpSaysWhatWasSentAndEachError() async throws {
+        let (spoken, stop) = listen()
+        defer { stop() }
+        let session = Session.fixture(.member, token: "tok")
+        let account = AccountModel()
+        await account.load(session)
+        let signOut = try await stepUpShown(session, me: try #require(account.me))
+
+        session.stepUp.code = "000000"
+        await session.stepUp.confirm(session)
+        #expect(session.stepUp.errorLine == "That code is not right or has expired. Check the latest email, or send a new code.")
+        FixtureAPI.codeLimit(.locked)
+        await session.stepUp.confirm(session)
+        // The sheet has no Send a new code: a new code comes from starting again
+        #expect(session.stepUp.errorLine == Self.stepUpTooManyTries)
+        session.stepUp.finish(false)
+        await signOut.value
+
+        #expect(spoken.lines == [
+            "We sent a code to member@example.com. Enter it to carry on.",
+            "That code is not right or has expired. Check the latest email, or send a new code.",
+            Self.stepUpTooManyTries,
+        ])
+        expectReaderSafe(spoken.lines)
+    }
+
+    @Test func stepUpWithAppleSaysWhenAppleDidNotStart() async throws {
+        let (spoken, stop) = listen()
+        defer { stop() }
+        let session = Session.fixture(.member, token: "tok")
+        let json = #"{"id":"m-member","email":"member@example.com","email_verified":true,"apple_linked":true,"status":"active","is_demo":false,"access":true,"subscription":null}"#
+        let me = try JSONDecoder().decode(Me.self, from: Data(json.utf8))
+        let signOut = try await stepUpShown(session, me: me)
+        FixtureAPI.offline("/api/auth/apple/nonce")
+        await session.stepUp.confirmWithApple(session)
+        #expect(session.stepUp.errorLine == Lines.generic)
+        session.stepUp.finish(false)
+        await signOut.value
+        #expect(spoken.lines == ["We sent a code to member@example.com. Enter it, or confirm with Apple, to carry on.", Lines.generic])
     }
 }
