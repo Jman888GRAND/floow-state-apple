@@ -41,7 +41,7 @@ final class SignInModel {
     func sendCode(_ session: Session) async {
         emailError = nil
         guard address.contains("@") else {
-            show(\.emailError, Self.messages["email_invalid"] ?? Lines.generic)
+            show(Self.messages["email_invalid"] ?? Lines.generic, in: &emailError)
             return
         }
         busy = true
@@ -52,7 +52,7 @@ final class SignInModel {
             appleError = nil
             step = .code
         } catch {
-            show(\.emailError, session.line(for: error, Self.messages, otherwise: Lines.generic))
+            show(session.line(for: error, Self.messages, otherwise: Lines.generic), in: &emailError)
         }
     }
 
@@ -65,7 +65,7 @@ final class SignInModel {
             code = ""
             codeSent("We sent a new code to \(address).")
         } catch {
-            show(\.codeError, session.line(for: error, Self.messages, otherwise: Lines.generic))
+            show(session.line(for: error, Self.messages, otherwise: Lines.generic), in: &codeError)
         }
     }
 
@@ -82,11 +82,6 @@ final class SignInModel {
     }
 
     /// Shows an error line, and has VoiceOver read it when it is new.
-    private func show(_ line: ReferenceWritableKeyPath<SignInModel, String?>, _ text: String) {
-        if self[keyPath: line] != text { announce(text) }
-        self[keyPath: line] = text
-    }
-
     func verify(_ session: Session) async {
         codeError = nil
         busy = true
@@ -95,7 +90,7 @@ final class SignInModel {
             _ = try await session.api.verifyCode(CodeVerifyRequest(email: address, code: code.filter { $0.isASCII && $0.isNumber }))
             session.didSignIn()
         } catch {
-            show(\.codeError, session.line(for: error, Self.messages, otherwise: Lines.generic))
+            show(session.line(for: error, Self.messages, otherwise: Lines.generic), in: &codeError)
         }
     }
 
@@ -156,8 +151,8 @@ final class SignInModel {
                 applePolls = true
                 appleRetry = true
             }
-            show(\.appleError, session.line(for: error, Lines.with(["not_configured": "Sign in with Apple is not available yet. Use your email."]),
-                                            otherwise: "Sign in with Apple did not start. Try again, or use your email."))
+            show(session.line(for: error, Lines.with(["not_configured": "Sign in with Apple is not available yet. Use your email."]),
+                               otherwise: "Sign in with Apple did not start. Try again, or use your email."), in: &appleError)
         }
     }
 
@@ -179,8 +174,8 @@ final class SignInModel {
                 authorizationCode: credential.authorizationCode, nonce: nonce))
             session.didSignIn()
         } catch {
-            show(\.appleError, session.line(for: error, ["account_on_hold": Self.onHold],
-                                            otherwise: "Sign in with Apple did not work. Try again, or use your email."))
+            show(session.line(for: error, ["account_on_hold": Self.onHold],
+                               otherwise: "Sign in with Apple did not work. Try again, or use your email."), in: &appleError)
             await prepareApple(session)
         }
     }
@@ -188,7 +183,7 @@ final class SignInModel {
     /// Apple's sheet ended without a sign-in. The nonce was not spent, so it stays for the next try.
     func appleFailed(_ error: any Error) {
         if !error.isAppleCancel {
-            show(\.appleError, "Sign in with Apple did not work. Try again, or use your email.")
+            show("Sign in with Apple did not work. Try again, or use your email.", in: &appleError)
         }
     }
 }

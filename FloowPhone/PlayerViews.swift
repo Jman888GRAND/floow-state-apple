@@ -49,13 +49,14 @@ private struct RoomButton: View {
     let symbol: String
     let label: String
     let action: () -> Void
+    @ScaledMetric(relativeTo: .body) private var glyph: CGFloat = 20
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 20))
+                .font(.system(size: glyph))
                 .foregroundStyle(Palette.onDark)
-                .frame(width: 48, height: 48)
+                .frame(minWidth: 48, minHeight: 48)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -132,11 +133,13 @@ private struct RemoteButton: View {
     let size: CGFloat
     var filled = false
     let action: () -> Void
+    /// The symbol's share of the button grows with text size from 0.4, up to 0.8 so it stays inside the circle
+    @ScaledMetric(relativeTo: .body) private var share: CGFloat = 0.4
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: size * 0.4))
+                .font(.system(size: size * min(share, 0.8)))
                 .foregroundStyle(filled ? Palette.ground : Palette.ink)
                 .frame(width: size, height: size)
                 .background(filled ? Palette.ink : Color.clear, in: Circle())

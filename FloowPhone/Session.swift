@@ -52,8 +52,6 @@ final class Session {
             // A TV this phone joined before, playing another phone's class
             if let name = environment["FLOOW_TV"] { cast.resume(name, playing: "play.someone-else") }
             let session = fixture(scenario, cast: cast)
-            // A path that fails as if the phone had no connection
-            if let path = environment["FLOOW_OFFLINE"] { FixtureAPI.offline(path) }
             if let address = environment["FLOOW_EMAIL"] { FixtureAPI.email(address) }
             return session
         }
