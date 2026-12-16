@@ -22,6 +22,8 @@ final class TodayModel {
             }
             state = try await session.api.today().class.map(Shown.ready) ?? .noClass
         } catch {
+            // The page was left: nothing failed
+            if Task.isCancelled { return }
             let line = session.line(for: error, otherwise: "Today could not load. Check your connection and try again.")
             if state != .failed(line) { announce(line) }
             state = .failed(line)

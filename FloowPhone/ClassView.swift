@@ -34,6 +34,8 @@ final class ClassPageModel {
             player?.restore(place)
             loadError = nil
         } catch {
+            // The page was left: nothing failed
+            if Task.isCancelled { return }
             show(session.line(for: error, Lines.shared, otherwise: "This class could not load. Check your connection and try again."),
                  in: &loadError)
         }

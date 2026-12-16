@@ -24,6 +24,8 @@ final class PracticeModel {
                 }
             failed = nil
         } catch {
+            // The page was left: nothing failed
+            if Task.isCancelled { return }
             show(session.line(for: error, otherwise: "Your practice could not load. Check your connection and try again."), in: &failed)
         }
         loaded = true

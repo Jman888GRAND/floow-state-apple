@@ -13,6 +13,8 @@ final class ClassesModel {
             classes = try await session.api.classes().classes.sorted { $0.publishedAt > $1.publishedAt }
             failed = nil
         } catch {
+            // The page was left: nothing failed
+            if Task.isCancelled { return }
             show(session.line(for: error, otherwise: "Classes could not load. Check your connection and try again."), in: &failed)
         }
         loaded = true

@@ -28,6 +28,8 @@ final class DeleteAccountModel {
             // The API refuses the demo account every delete call: there is no paid time to show
             previewLines = []
         } catch {
+            // The page was left: nothing failed
+            if Task.isCancelled { return }
             let line = "We could not check whether you have paid time left."
             announce(line)
             previewLines = [line]
@@ -39,8 +41,9 @@ final class DeleteAccountModel {
         canDelete = true
     }
 
+    /// Paid time left, or a trial that is paid for once it ends
     func stopsPayments(_ me: Me) -> Bool {
-        true
+        (!previewFailed && !previewLines.isEmpty) || me.subscription?.status == .trialing
     }
 
     func delete(_ session: Session, me: Me) async {

@@ -19,6 +19,7 @@ final class StepUp {
 
     /// The sheet has no Send a new code: a new code comes from starting what asked for the step-up again
     private static let lines = Lines.account.merging([
+        "code_invalid": "That code is not right or has expired. Check the latest email, or choose Not now and start again for a new code.",
         "too_many_tries": "Too many wrong codes. Choose Not now and start again for a new code. If that one does not work either, try again in an hour.",
     ]) { $1 }
 

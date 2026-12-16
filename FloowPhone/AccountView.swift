@@ -21,15 +21,20 @@ final class AccountModel {
             me = try await session.api.me()
             loadError = nil
         } catch {
+            // The page was left: nothing failed
+            if Task.isCancelled { return }
             show(session.line(for: error, otherwise: "Your account could not load. Check your connection and try again."), in: &loadError)
         }
         do {
             devices = (try await list).devices
             devicesError = nil
         } catch {
-            show(session.line(for: error, otherwise: "Your devices could not load. Check your connection and try again."), in: &devicesError)
+            if Task.isCancelled { return }
+            show(session.line(for: error, otherwise: Self.devicesFailed), in: &devicesError)
         }
     }
+
+    private static let devicesFailed = "Your devices could not load. Check your connection and try again."
 
     func retry(_ session: Session) async {
         loadError = nil
@@ -39,7 +44,7 @@ final class AccountModel {
 
     func signOut(device: Device, _ session: Session) async {
         guard let me else { return }
-        devicesError = nil
+        signOutError = nil
         busy = true
         defer { busy = false }
         do {
@@ -48,12 +53,13 @@ final class AccountModel {
             }
             if done != nil { announce("\(device.name) is signed out.") }
         } catch {
-            show(session.line(for: error, Lines.account, otherwise: Lines.generic), in: &devicesError)
+            show(session.line(for: error, Lines.account, otherwise: Lines.generic), in: &signOutError)
         }
         do {
             devices = try await session.api.devices().devices
+            devicesError = nil
         } catch {
-            show(session.line(for: error, Lines.account, otherwise: Lines.generic), in: &devicesError)
+            show(session.line(for: error, Lines.account, otherwise: Self.devicesFailed), in: &devicesError)
         }
     }
 
@@ -133,6 +139,9 @@ struct AccountView: View {
                         }
                         .overlay(alignment: .bottom) {
                             if !model.devices.isEmpty { Hairline() }
+                        }
+                        if let line = model.signOutError {
+                            Text(line).smallText()
                         }
                         if let line = model.devicesError {
                             ErrorBox(line: line) { Task { await model.retry(session) } }
