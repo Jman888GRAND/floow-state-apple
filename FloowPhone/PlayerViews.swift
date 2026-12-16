@@ -159,7 +159,8 @@ struct CastBar: View {
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 64)
-            .background(Palette.tint)
+            // Only the bar itself: a colour would otherwise run on under the tab bar
+            .background(Palette.tint, ignoresSafeAreaEdges: [])
             .overlay(alignment: .top) { Hairline() }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("cast-bar")
