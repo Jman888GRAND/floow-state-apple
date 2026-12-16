@@ -78,6 +78,9 @@ struct ClassView: View {
     @State private var message = MessageModel()
     @State private var writing = false
     @State private var player: PlayerModel?
+    @State private var choosingTv = false
+    /// What the Choose a TV sheet chose, acted on once the sheet has gone so Google's or Apple's picker can show
+    @State private var picked: CastSession.Row?
     @Environment(\.dynamicTypeSize) private var textSize
 
     init(id: String) {
@@ -94,7 +97,7 @@ struct ClassView: View {
     var body: some View {
         ZStack {
             switch player?.screen {
-            case .room?:
+            case .room? where player?.watching != .tv:
                 if let player { PlayerRoom(model: player, canCast: session.cast != nil) }
             case .end?:
                 EndScreen(next: player?.next) {
@@ -110,14 +113,56 @@ struct ClassView: View {
             }
         }
         // One modifier whose value only changes with the screen: one inside each branch kept the end screen redrawing
-        .toolbar((player?.screen ?? .before) == .before ? .automatic : .hidden, for: .navigationBar, .tabBar)
+        .toolbar(fullScreen ? .hidden : .automatic, for: .navigationBar, .tabBar)
+        .sheet(isPresented: $choosingTv, onDismiss: playPicked) {
+            ChooseTv(rows: session.tv?.rows(airPlay: AirPlay.link.available) ?? []) { row in
+                picked = row
+                choosingTv = false
+            }
+            .onAppear { session.tv?.choosing() }
+        }
         .task {
             if player == nil { player = PlayerModel(classId: id, session: session) }
+            player?.follow()
             await model.load(session, player: player)
         }
-        .onDisappear { player?.close() }
+        .onAppear {
+            AirPlay.link.detect(true)
+            coverBar(coversBar)
+        }
+        .onChange(of: coversBar) { _, now in coverBar(now) }
+        .onDisappear {
+            player?.close()
+            coverBar(false)
+            AirPlay.link.detect(false)
+        }
         .onChange(of: phase) { _, now in
             if now == .background { player?.background() }
+        }
+    }
+
+    /// The player here and the end screen fill the screen; a class on a Chromecast stays on the class page
+    private var fullScreen: Bool {
+        guard let player else { return false }
+        return player.screen == .end || (player.screen == .room && player.watching != .tv)
+    }
+
+    /// The TV bar hides where it would repeat the remote, and over the full-screen player
+    private var coversBar: Bool {
+        fullScreen || player?.watching == .tv
+    }
+
+    private func coverBar(_ on: Bool) {
+        if let player { session.tv?.cover(player, on) }
+    }
+
+    private func playPicked() {
+        guard let row = picked, let player else { return }
+        picked = nil
+        if row == .airPlay {
+            Task { _ = await player.playOnAirPlay() }
+        } else {
+            player.playOnTv()
         }
     }
 
@@ -145,21 +190,32 @@ struct ClassView: View {
                         Text(description).voiceText()
                     }
                     if let player, access {
-                        Button { Task { await player.play() } } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "play.fill").accessibilityHidden(true)
-                                Text("Play")
+                        if player.watching == .tv, let tv = session.tv {
+                            TvRemote(tv: tv, lengthMs: detail.durationS.map { $0 * 1000 }) { player.stopTv() }
+                        } else {
+                            Button { Task { await player.play() } } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "play.fill").accessibilityHidden(true)
+                                    Text(player.canContinue ? "Continue" : "Play")
+                                }
+                                .frame(maxWidth: .infinity)
                             }
-                            .frame(maxWidth: .infinity)
+                            .buttonStyle(.primary)
+                            .disabled(player.busy)
+                            if player.canContinue {
+                                Button("Start from the beginning") { Task { await player.playFromStart() } }
+                                    .buttonStyle(.textLink)
+                                    .disabled(player.busy)
+                            }
                         }
-                        .buttonStyle(.primary)
-                        .disabled(player.busy)
                     }
                     // Side by side, or one above the other when large text would squeeze them
                     let buttons = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
                     buttons {
-                        if let player, access, session.cast != nil {
-                            Button { player.playOnTv() } label: {
+                        if let player, access, player.watching != .tv, session.cast != nil || AirPlay.link.available {
+                            Button {
+                                Task { if await player.chooseTv() { choosingTv = true } }
+                            } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: "tv").accessibilityHidden(true)
                                     Text("Play on TV")
@@ -188,13 +244,12 @@ struct ClassView: View {
                         if let me = model.me, me.subscription == nil {
                             SignedInAs(me: me)
                         }
-                    } else if let name = player?.tvName {
-                        Text("Playing on \(name)").bodyText()
-                    } else if let resume = player?.resumeMs, resume >= 1000 {
-                        Text("Resume from \(Format.clock(resume))").smallText()
                     }
                 }
-                if let line = player?.error ?? model.saveError {
+                if let line = player?.error {
+                    ErrorBox(line: line)
+                }
+                if let line = model.saveError {
                     Text(line).smallText()
                 }
                 if detail != nil {

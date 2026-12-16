@@ -402,8 +402,10 @@ final class FixtureAPI: URLProtocol {
 }
 
 extension Session {
-    static func fixture(_ scenario: FixtureAPI.Scenario, token: String? = nil, cast: (any CastLink)? = nil) -> Session {
+    static func fixture(_ scenario: FixtureAPI.Scenario, token: String? = nil, cast: (any CastLink)? = nil,
+                        airPlay: FixtureAirPlay? = nil) -> Session {
         FixtureAPI.reset(scenario)
+        AirPlay.link = airPlay ?? FixtureAirPlay()
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixtureAPI.self]
         let session = Session(tokens: MemoryTokenStore(token), urlSession: URLSession(configuration: config), cast: cast)
@@ -414,17 +416,29 @@ extension Session {
 
 /// A stand-in Chromecast. It records what the player asks of it; the tests connect it and script its loads. With
 /// `plays`, it is the UI tests' TV: the picker chooses "Living room" at once, and a loaded class plays 30 times as
-/// fast to its end. As Google's SDK does with this phone as the only sender, ending the session stops the receiver.
+/// fast to its end, unless paused. As Google's SDK does with this phone as the only sender, ending the session stops
+/// the receiver.
 @MainActor
 final class FixtureCast: CastLink {
+    struct Sent: Equatable {
+        let control: CastControl
+        let media: String
+    }
+
     private(set) var device: String?
     private(set) var media: String?
     weak var owner: AnyObject?
     var onEvent: (@MainActor (CastEvent) -> Void)?
     private(set) var chosen = 0
+    private(set) var discoveries = 0
     private(set) var loads: [CastLoad] = []
     private(set) var stops = 0
     private(set) var detaches = 0
+    /// Every control the phone sent, whether or not the TV took it
+    private(set) var sent: [Sent] = []
+    private(set) var volume: Float? = 0.5
+    /// What the TV plays: only a load, a stop, the session ending or another phone changes it
+    private(set) var receiving: String?
     /// Where the class has got to on the TV. Tests move it without a status event, as a TV playing on sends none.
     var position: Int?
     var loadError: (any Error)?
@@ -433,14 +447,44 @@ final class FixtureCast: CastLink {
     private var pending: CheckedContinuation<Void, Never>?
     private let plays: Bool
     private var playing: Task<Void, Never>?
+    private var paused = false
+    private var at = 0
 
     init(plays: Bool = false) {
         self.plays = plays
     }
 
+    func discover() {
+        discoveries += 1
+    }
+
     func choose() {
         chosen += 1
         if plays { connect("Living room") }
+    }
+
+    /// As Google's SDK does at launch: the session from before is joined again, with whatever the TV plays, and no
+    /// event.
+    func resume(_ name: String, playing contentID: String) {
+        device = name
+        receiving = contentID
+    }
+
+    func control(_ control: CastControl, of media: String) {
+        sent.append(Sent(control: control, media: media))
+        guard media == self.media else { return }
+        switch control {
+        case .play: paused = false
+        case .pause: paused = true
+        case .seek(let ms): at = ms
+        case .volume(let level): volume = level
+        }
+    }
+
+    /// Another phone loads something else on the TV, and the TV says so.
+    func otherSenderTakesOver(_ contentID: String) {
+        otherSenderLoads(contentID)
+        send(.replaced)
     }
 
     func connect(_ name: String) {
@@ -456,6 +500,7 @@ final class FixtureCast: CastLink {
     func otherSenderLoads(_ contentID: String) {
         playing?.cancel()
         media = contentID
+        receiving = contentID
     }
 
     func load(_ request: CastLoad) async throws {
@@ -468,13 +513,17 @@ final class FixtureCast: CastLink {
         guard loads.count == mine else { throw CastFailed() }
         if let loadError { throw loadError }
         media = request.contentID
+        receiving = request.contentID
         guard plays else { return }
         let endMs = (FixtureAPI.classes.first { "play.\($0.id)" == request.contentID }?.seconds ?? 0) * 1000
+        at = request.startMs
+        paused = false
         playing = Task { [weak self] in
-            var at = request.startMs
             while (try? await Task.sleep(for: .seconds(1))) != nil {
+                guard let self else { return }
+                if paused { continue }
                 at += 30_000
-                self?.send(at >= endMs ? .finished : .position(at))
+                send(at >= endMs ? .finished : .position(at))
                 if at >= endMs { return }
             }
         }
@@ -505,7 +554,38 @@ final class FixtureCast: CastLink {
         if let position, position > 0 { onEvent?(.position(position)) }
         device = nil
         media = nil
+        receiving = nil
         onEvent?(.disconnected)
+    }
+}
+
+/// A stand-in for AirPlay. The tests say whether a TV can be chosen, where the phone's audio goes, and whether video
+/// shows on the TV for the check clip and for the class; it records what each check saw. The UI tests' AirPlay has a
+/// TV to choose.
+@MainActor
+final class FixtureAirPlay: AirPlayLink {
+    var available = true
+    var audioRoute = false
+    var clipShows = true
+    var classShows = true
+    private(set) var preflights = 0
+    /// Play requests made before the check clip was tried
+    private(set) var playRequestsAtPreflight: Int?
+    private(set) var mutedWhenChecked: Bool?
+    private(set) var rateWhenChecked: Float?
+
+    func detect(_ on: Bool) {}
+
+    func preflight() async -> Bool {
+        preflights += 1
+        playRequestsAtPreflight = FixtureAPI.requests.filter { $0.method == "POST" && $0.path.hasPrefix("/api/play/") }.count
+        return clipShows
+    }
+
+    func confirm(_ player: AVPlayer) async -> Bool {
+        mutedWhenChecked = player.isMuted
+        rateWhenChecked = player.rate
+        return classShows
     }
 }
 

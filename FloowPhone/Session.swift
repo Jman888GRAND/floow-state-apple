@@ -21,6 +21,9 @@ final class Session {
     /// Chromecast, when the build has our receiver's app ID
     let cast: (any CastLink)?
     var signedIn: Bool
+    /// The class this sign-in put on a Chromecast. Each sign-in starts it afresh; leaving ends it without touching the TV.
+    private(set) var tv: CastSession?
+    @ObservationIgnored private var signIns = 0
     var place = Place.today
     /// The account was just deleted: the app says so instead of showing sign-in.
     var deleted = false
@@ -38,6 +41,7 @@ final class Session {
         stepUp = StepUp()
         self.cast = cast
         signedIn = tokens.read() != nil
+        if signedIn { startTv() }
     }
 
     static func live() -> Session {
@@ -59,11 +63,13 @@ final class Session {
         place = .today
         deleted = false
         signedIn = true
+        startTv()
     }
 
     func signedOut() {
         tokens.delete()
         signedIn = false
+        endTv()
     }
 
     func accountDeleted(emailed: Bool) {
@@ -71,6 +77,18 @@ final class Session {
         deletedLine = emailed ? "You are signed out. We will email you when it is done." : "You are signed out."
         deleted = true
         signedIn = false
+        endTv()
+    }
+
+    private func startTv() {
+        tv?.end()
+        signIns += 1
+        tv = CastSession(generation: signIns, link: cast)
+    }
+
+    private func endTv() {
+        tv?.end()
+        tv = nil
     }
 
     /// The line to show when a call fails: the screen's own line for the API's error code, the maintenance line
@@ -78,7 +96,10 @@ final class Session {
     /// API client forgets a revoked token only if it is still the one the call sent, so a newer sign-in stays.
     func line(for error: any Error, _ own: [String: String] = [:], otherwise: String) -> String {
         guard let error = error as? APIError else { return otherwise }
-        if error.status == 401 { signedIn = tokens.read() != nil }
+        if error.status == 401 {
+            signedIn = tokens.read() != nil
+            if !signedIn { endTv() }
+        }
         guard let code = error.code else { return otherwise }
         if let line = own[code] { return line }
         return code == "maintenance" ? "floow state is down for maintenance. Try again later." : otherwise

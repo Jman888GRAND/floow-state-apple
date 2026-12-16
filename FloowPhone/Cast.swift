@@ -17,12 +17,24 @@ enum CastEvent: Equatable {
     case disconnected
     /// Where the class has got to on the TV
     case position(Int)
+    /// Whether the class plays or is paused on the TV
+    case playing(Bool)
     /// The class played to its end on the TV
     case finished
-    /// The class stopped on the TV for another reason: stopped from another phone, replaced by another sender, or failed
+    /// The class stopped on the TV for another reason: stopped from another phone or the TV, or failed
     case stopped(failed: Bool)
+    /// Another phone put something else on the TV
+    case replaced
     /// Another class page took the TV over: this one lets it go without touching it
     case released
+}
+
+/// What the remote asks of our class on the TV
+enum CastControl: Equatable {
+    case play, pause
+    case seek(Int)
+    /// The receiver's stream volume, 0 to 1
+    case volume(Float)
 }
 
 /// The one seam between the player and the Google Cast SDK, so the tests and the stand-in API can fake the TV.
@@ -32,14 +44,20 @@ protocol CastLink: AnyObject {
     var device: String? { get }
     /// The play ID of our class on the TV, once its load has completed and until it stops
     var media: String? { get }
-    /// The class page the events go to
+    /// The sign-in's TV state the events go to
     var owner: AnyObject? { get set }
     var onEvent: (@MainActor (CastEvent) -> Void)? { get set }
     /// Where our loaded class has got to on the TV, estimated from its last status
     var position: Int? { get }
+    /// Our class's stream volume on the TV
+    var volume: Float? { get }
+    /// Starts looking for TVs, without showing anything
+    func discover()
     /// Opens Google's device picker. A chosen TV arrives as `.connected`.
     func choose()
     func load(_ request: CastLoad) async throws
+    /// Sent only while `media` is still our class on the TV, in the media session it plays in
+    func control(_ control: CastControl, of media: String)
     /// Stops the class on the TV and ends the session
     func stop()
     /// Stops following our load, leaving the session and the TV as they are. Ending the session instead would stop
@@ -120,10 +138,37 @@ final class GoogleCast: NSObject, CastLink {
         return Int((client.approximateStreamPosition() * 1000).rounded())
     }
 
-    // Discovery waits for this first tap, so the local network prompt comes when the member asks for a TV
-    func choose() {
+    var volume: Float? {
+        guard loadedID != nil else { return nil }
+        return context.sessionManager.currentCastSession?.remoteMediaClient?.mediaStatus?.volume
+    }
+
+    // Discovery waits until the member asks for a TV, so the local network prompt comes then
+    func discover() {
         context.discoveryManager.startDiscovery()
+    }
+
+    func choose() {
+        discover()
         context.presentCastDialog()
+    }
+
+    func control(_ control: CastControl, of media: String) {
+        guard media == loadedID, let client = context.sessionManager.currentCastSession?.remoteMediaClient,
+              CastReading.isOurs(loaded: loadedID, bound: mediaSession, session: client.mediaStatus?.mediaSessionID)
+        else { return }
+        switch control {
+        case .play:
+            _ = client.play()
+        case .pause:
+            _ = client.pause()
+        case .seek(let ms):
+            let options = GCKMediaSeekOptions()
+            options.interval = Double(ms) / 1000
+            _ = client.seek(with: options)
+        case .volume(let level):
+            _ = client.setStreamVolume(level)
+        }
     }
 
     func load(_ request: CastLoad) async throws {
@@ -221,13 +266,14 @@ extension GoogleCast: @preconcurrency GCKRemoteMediaClientListener {
         case .playing(let session):
             mediaSession = session
             onEvent?(.position(Int((client.approximateStreamPosition() * 1000).rounded())))
+            onEvent?(.playing(status.playerState != .paused))
         case .finished:
             onEvent?(.finished)
             loadedID = nil
             mediaSession = nil
         case .stopped(let failed):
-            // Ended on the TV, or another sender loaded something else
-            onEvent?(.stopped(failed: failed))
+            // Ended on the TV, or, while the TV still plays, another sender's class
+            onEvent?(failed || status.playerState == .idle ? .stopped(failed: failed) : .replaced)
             loadedID = nil
             mediaSession = nil
         }

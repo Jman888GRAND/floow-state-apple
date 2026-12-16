@@ -51,26 +51,40 @@ struct RootView: View {
 /// Four places, as on the website: Today comes first.
 struct MainView: View {
     @Environment(Session.self) private var session
+    @State private var paths = Paths()
 
     var body: some View {
         @Bindable var session = session
         @Bindable var stepUp = session.stepUp
         TabView(selection: $session.place) {
-            NavigationStack { TodayView().classDestination() }
-                .tabItem { tab(.today) }
-                .tag(Place.today)
-            NavigationStack { ClassesView().classDestination() }
-                .tabItem { tab(.classes) }
-                .tag(Place.classes)
-            NavigationStack { PracticeView().classDestination() }
-                .tabItem { tab(.practice) }
-                .tag(Place.practice)
-            NavigationStack { AccountView() }
-                .tabItem { tab(.account) }
-                .tag(Place.account)
+            stack(.today) { TodayView() }
+            stack(.classes) { ClassesView() }
+            stack(.practice) { PracticeView() }
+            stack(.account) { AccountView() }
         }
         .sheet(isPresented: $stepUp.shown, onDismiss: { stepUp.finish(false) }) {
             StepUpView()
+        }
+    }
+
+    /// A place's pages, with the bar for a class on the TV above the tab bar; the bar opens that class's page here.
+    private func stack<Root: View>(_ place: Place, @ViewBuilder _ root: () -> Root) -> some View {
+        NavigationStack(path: $paths[place]) { root().classDestination() }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let tv = session.tv {
+                    CastBar(tv: tv) { paths[place].append(ClassRoute(id: $0)) }
+                }
+            }
+            .tabItem { tab(place) }
+            .tag(place)
+    }
+
+    private struct Paths {
+        private var all: [Place: NavigationPath] = [:]
+
+        subscript(_ place: Place) -> NavigationPath {
+            get { all[place] ?? NavigationPath() }
+            set { all[place] = newValue }
         }
     }
 
