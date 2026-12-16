@@ -600,6 +600,12 @@ public struct ClassProgress: Codable, Equatable, Sendable {
         case classId = "class_id"
         case positionMs = "position_ms"
     }
+
+    /// Whether Play reads Continue: a saved place of a second or more, in a class not finished. An older API sends no
+    /// finished flag, and then the saved place alone decides.
+    public static func continues(fromMs positionMs: Int?, finished: Bool?) -> Bool {
+        finished != true && (positionMs ?? 0) >= 1000
+    }
 }
 
 public struct Progress: Codable, Equatable, Sendable {

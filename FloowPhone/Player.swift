@@ -70,7 +70,7 @@ final class PlayerModel {
     }
 
     /// Play reads "Continue" from a saved place, with Start from the beginning beside it
-    var canContinue: Bool { resumeMs >= 1000 }
+    var canContinue: Bool { ClassProgress.continues(fromMs: resumeMs, finished: false) }
 
     func playFromStart() async {
         resumeMs = 0

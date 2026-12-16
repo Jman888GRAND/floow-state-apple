@@ -12,6 +12,8 @@ final class TodayModel {
     }
 
     var state = Shown.loading
+    /// Today's class was left part way, so its button reads Continue
+    var continues = false
 
     func load(_ session: Session) async {
         do {
@@ -20,7 +22,14 @@ final class TodayModel {
                 state = me.subscription == nil ? .notMember(me) : .notActive
                 return
             }
-            state = try await session.api.today().class.map(Shown.ready) ?? .noClass
+            guard let item = try await session.api.today().class else {
+                state = .noClass
+                return
+            }
+            // As on the website, the saved place only changes the button's word: without it the class still shows
+            let place = try? await session.api.progress(classId: item.id)
+            continues = place.map { ClassProgress.continues(fromMs: $0.positionMs, finished: $0.finished) } ?? false
+            state = .ready(item)
         } catch {
             // The page was left: nothing failed
             if Task.isCancelled { return }
@@ -70,11 +79,11 @@ struct TodayView: View {
                     NavigationLink(value: ClassRoute(id: item.id)) {
                         HStack(spacing: 8) {
                             Image(systemName: "play.fill").accessibilityHidden(true)
-                            Text("Play")
+                            Text(model.continues ? "Continue" : "Play")
                         }
                     }
                     .buttonStyle(.primary)
-                    .accessibilityLabel("Play \(item.title)")
+                    .accessibilityLabel("\(model.continues ? "Continue" : "Play") \(item.title)")
                     browse
                 case .failed(let line):
                     ErrorBox(line: line) { Task { await model.retry(session) } }

@@ -308,6 +308,7 @@ struct EndScreen: View {
                                 Thumb(url: next.thumbURL).frame(width: 96)
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text(next.title).cardName().lineLimit(2)
+                                        .fixedSize(horizontal: false, vertical: true)
                                     Text(Format.meta(next)).smallText()
                                 }
                                 Spacer(minLength: 0)
