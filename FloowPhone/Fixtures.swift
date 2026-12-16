@@ -62,6 +62,7 @@ final class FixtureAPI: URLProtocol {
         var codeLimit: CodeLimit?
         var codeRequestsLimited = false
         var oldShape = false
+        var todayTitle: String?
     }
 
     private static let state = State()
@@ -92,6 +93,8 @@ final class FixtureAPI: URLProtocol {
             state.codeLimit = nil
             state.codeRequestsLimited = false
             state.oldShape = false
+            // A UI test's longer name for today's class, Morning flow
+            state.todayTitle = ProcessInfo.processInfo.environment["FLOOW_TODAY_TITLE"]
         }
     }
 
@@ -279,14 +282,14 @@ final class FixtureAPI: URLProtocol {
         case ("GET", "/api/me"):
             return (200, me(s.scenario, email: s.email))
         case ("GET", "/api/today"):
-            return (200, #"{"class":\#(summary(classes[0], old: s.oldShape))}"#)
+            return (200, #"{"class":\#(summary(classes[0], s))}"#)
         case ("GET", "/api/classes"):
-            return (200, #"{"classes":[\#(classes.map { summary($0, old: s.oldShape) }.joined(separator: ","))]}"#)
+            return (200, #"{"classes":[\#(classes.map { summary($0, s) }.joined(separator: ","))]}"#)
         case ("GET", _) where path.hasPrefix("/api/classes/"):
             guard let item = classes.first(where: { "/api/classes/\($0.id)" == path }) else {
                 return (404, #"{"error":"class_unknown"}"#)
             }
-            return (200, detail(item, old: s.oldShape))
+            return (200, detail(item, s))
         case ("GET", "/api/practice"):
             let saved = s.saved.sorted().map { "\"\($0)\"" }.joined(separator: ",")
             let left = progress.sorted { $0.key < $1.key }.map { id, place in
@@ -425,17 +428,18 @@ final class FixtureAPI: URLProtocol {
         value.map { "\"\($0)\"" } ?? "null"
     }
 
-    private static func fields(_ c: Item, old: Bool) -> String {
-        let picture = old ? "" : thumb(c.id).map { #","thumb_url":"\#($0.absoluteString)""# } ?? ""
-        return #""id":"\#(c.id)","title":"\#(c.title)","type":"\#(c.type)","body_area":\#(quoted(c.area)),"duration_s":\#(c.seconds.map { String($0) } ?? "null"),"kit":\#(quoted(c.kit)),"published_at":\#(c.published)\#(picture)"#
+    private static func fields(_ c: Item, _ s: State?) -> String {
+        let picture = s?.oldShape == true ? "" : thumb(c.id).map { #","thumb_url":"\#($0.absoluteString)""# } ?? ""
+        let title = c.id == classes[0].id ? s?.todayTitle ?? c.title : c.title
+        return #""id":"\#(c.id)","title":"\#(title)","type":"\#(c.type)","body_area":\#(quoted(c.area)),"duration_s":\#(c.seconds.map { String($0) } ?? "null"),"kit":\#(quoted(c.kit)),"published_at":\#(c.published)\#(picture)"#
     }
 
-    private static func summary(_ c: Item, old: Bool = false) -> String {
-        "{\(fields(c, old: old))}"
+    private static func summary(_ c: Item, _ s: State? = nil) -> String {
+        "{\(fields(c, s))}"
     }
 
-    private static func detail(_ c: Item, old: Bool) -> String {
-        #"{\#(fields(c, old: old)),"description":"Slow, steady work, at your own pace.","series_ids":[]}"#
+    private static func detail(_ c: Item, _ s: State) -> String {
+        #"{\#(fields(c, s)),"description":"Slow, steady work, at your own pace.","series_ids":[]}"#
     }
 
     private struct SignedInDevice: Sendable {

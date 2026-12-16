@@ -926,8 +926,14 @@ final class ScreenTests: XCTestCase {
     @MainActor
     func testEndCardAtLargestText() throws {
         continueAfterFailure = false
-        let app = launch("member", arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
-        try signIn(app, "member@example.com", screenshots: false)
+        // Long enough for two lines beside the picture at this size: "Morning flow" alone fits on one
+        let title = "Morning flow, slowly"
+        let app = XCUIApplication()
+        app.launchEnvironment["FLOOW_FIXTURES"] = "member"
+        app.launchEnvironment["FLOOW_TODAY_TITLE"] = title
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        try signIn(app, "member@example.com", screenshots: false, today: title)
         app.tabBars.buttons["Classes"].tap()
         let arrive = element(app, "class.c-breath-1")
         XCTAssertTrue(arrive.waitForExistence(timeout: 5))
@@ -945,10 +951,10 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue(chromecast.waitForExistence(timeout: 5))
         chromecast.tap()
 
-        // Arrive plays to its end on the stand-in TV; Morning flow, today's class, is next
+        // Arrive plays to its end on the stand-in TV; today's class is next
         let end = element(app, "end-screen")
         XCTAssertTrue(end.staticTexts["Next time"].waitForExistence(timeout: 40))
-        let name = end.staticTexts["Morning flow"]
+        let name = end.staticTexts[title]
         let meta = end.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Spine'")).firstMatch
         XCTAssertTrue(name.exists)
         XCTAssertTrue(meta.exists)
