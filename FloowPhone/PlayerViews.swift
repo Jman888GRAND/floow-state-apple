@@ -305,9 +305,9 @@ struct EndScreen: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Next time").labelText()
                             HStack(spacing: 16) {
-                                Thumb().frame(width: 96)
+                                Thumb(url: next.thumbURL).frame(width: 96)
                                 VStack(alignment: .leading, spacing: 8) {
-                                    Text(next.title).cardName().lineLimit(1)
+                                    Text(next.title).cardName().lineLimit(2)
                                     Text(Format.meta(next)).smallText()
                                 }
                                 Spacer(minLength: 0)

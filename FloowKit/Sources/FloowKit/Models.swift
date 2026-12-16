@@ -115,12 +115,15 @@ public struct ClassSummary: Codable, Equatable, Sendable {
     public let durationS: Int?
     public let kit: String?
     public let publishedAt: Int
+    /// Optional on the wire: an API from before class pictures sends none
+    public let thumbURL: URL?
 
     enum CodingKeys: String, CodingKey {
         case id, title, type, kit
         case bodyArea = "body_area"
         case durationS = "duration_s"
         case publishedAt = "published_at"
+        case thumbURL = "thumb_url"
     }
 }
 
@@ -134,6 +137,8 @@ public struct ClassDetail: Codable, Equatable, Sendable {
     public let publishedAt: Int
     public let description: String?
     public let seriesIds: [String]
+    /// Optional on the wire: an API from before class pictures sends none
+    public let thumbURL: URL?
 
     enum CodingKeys: String, CodingKey {
         case id, title, type, kit, description
@@ -141,6 +146,7 @@ public struct ClassDetail: Codable, Equatable, Sendable {
         case durationS = "duration_s"
         case publishedAt = "published_at"
         case seriesIds = "series_ids"
+        case thumbURL = "thumb_url"
     }
 }
 
@@ -586,8 +592,11 @@ public struct PracticeHistoryItem: Codable, Equatable, Sendable {
 public struct ClassProgress: Codable, Equatable, Sendable {
     public let classId: String
     public let positionMs: Int
+    /// Optional on the wire: an API from before the flag sends none, which means not known
+    public let finished: Bool?
 
     enum CodingKeys: String, CodingKey {
+        case finished
         case classId = "class_id"
         case positionMs = "position_ms"
     }

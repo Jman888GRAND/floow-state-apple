@@ -229,7 +229,7 @@ private struct ClassCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Thumb().padding(.bottom, 8)
+            Thumb(url: item.thumbURL).padding(.bottom, 8)
             Text(item.title).cardName().lineLimit(2)
             Text(Format.meta(item)).smallText()
         }

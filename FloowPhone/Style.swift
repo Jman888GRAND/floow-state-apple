@@ -117,11 +117,22 @@ struct Wordmark: View {
     }
 }
 
-/// Where a class's picture goes. The API sends no pictures yet, so it is a plain block.
+/// A class's picture at 16:9, filling the frame and cropped to it. The grey block shows while it loads, and stays when
+/// there is no picture or it cannot load.
 struct Thumb: View {
+    let url: URL?
+
     var body: some View {
         Palette.shade
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .overlay {
+                AsyncImage(url: url) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.clear
+                }
+            }
+            .clipped()
             .accessibilityHidden(true)
     }
 }

@@ -187,7 +187,7 @@ struct ClassView: View {
                     }
                 }
                 if let detail {
-                    Thumb()
+                    Thumb(url: detail.thumbURL)
                     if let type = detail.type.label {
                         Text(type).labelText()
                     }

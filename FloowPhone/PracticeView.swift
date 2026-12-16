@@ -15,12 +15,21 @@ final class PracticeModel {
             async let library = session.api.classes()
             let (mine, all) = try await (practice, library)
             let byId = Dictionary(all.classes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            saved = mine.saved.compactMap { id in byId[id].map { ClassRow(before: nil, item: $0) } }
+            // Left part way, as the website has it. An older API sends no finished flag: not known, so no mark.
+            let unfinished = Set(mine.progress.filter { $0.finished == false && $0.positionMs >= 1000 }.map(\.classId))
+            saved = mine.saved.compactMap { id in
+                byId[id].map { ClassRow(before: unfinished.contains(id) ? "Continue" : nil, item: $0) }
+            }
+            // Continue sits on a class's newest play only
+            var marked: Set<String> = []
             // A class taken out of the library drops out of the history list too
             history = mine.history
                 .sorted { $0.startedAt > $1.startedAt }
                 .compactMap { played in
-                    byId[played.classId].map { ClassRow(before: Format.date(played.startedAt), item: $0) }
+                    byId[played.classId].map { item in
+                        let mark = unfinished.contains(item.id) && marked.insert(item.id).inserted
+                        return ClassRow(before: Format.date(played.startedAt) + (mark ? " · Continue" : ""), item: item)
+                    }
                 }
             failed = nil
         } catch {
@@ -101,7 +110,7 @@ private struct Rows: View {
                 let row = rows[index]
                 NavigationLink(value: ClassRoute(id: row.item.id)) {
                     HStack(spacing: 16) {
-                        Thumb().frame(width: 128)
+                        Thumb(url: row.item.thumbURL).frame(width: 128)
                         VStack(alignment: .leading, spacing: 8) {
                             if let before = row.before {
                                 Text(before).labelText()

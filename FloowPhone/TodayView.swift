@@ -62,7 +62,7 @@ struct TodayView: View {
                     Text("No class for today yet.").bodyText()
                     browse
                 case .ready(let item):
-                    NavigationLink(value: ClassRoute(id: item.id)) { Thumb() }
+                    NavigationLink(value: ClassRoute(id: item.id)) { Thumb(url: item.thumbURL) }
                         .buttonStyle(.plain)
                         .accessibilityHidden(true)
                     Text(item.title).pageTitle()
