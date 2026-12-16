@@ -510,14 +510,14 @@ final class ScreenTests: XCTestCase {
 
         XCTAssertTrue(loading.waitForExistence(timeout: 5), "Today")
         try check(app, "23 Today loading")
-        XCTAssertTrue(app.buttons["Play Morning flow"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Play Morning flow"].waitForExistence(timeout: 30))
         XCTAssertFalse(loading.exists)
 
         app.buttons["Play Morning flow"].tap()
         XCTAssertTrue(element(app, "class-page").waitForExistence(timeout: 5))
         XCTAssertTrue(loading.waitForExistence(timeout: 5), "class page")
         try check(app, "24 Class loading")
-        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 30))
         XCTAssertFalse(loading.exists)
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
@@ -526,14 +526,14 @@ final class ScreenTests: XCTestCase {
             app.tabBars.buttons[place].tap()
             XCTAssertTrue(loading.waitForExistence(timeout: 5), place)
             try check(app, shot)
-            XCTAssertTrue(element(app, shown).waitForExistence(timeout: 20), place)
+            XCTAssertTrue(element(app, shown).waitForExistence(timeout: 30), place)
             XCTAssertFalse(loading.exists, place)
         }
 
         app.tabBars.buttons["Account"].tap()
         XCTAssertTrue(loading.waitForExistence(timeout: 5), "Account")
         try check(app, "27 Account loading")
-        XCTAssertTrue(app.staticTexts["Your membership is active."].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Your membership is active."].waitForExistence(timeout: 30))
         XCTAssertFalse(loading.exists)
     }
 

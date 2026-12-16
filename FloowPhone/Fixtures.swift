@@ -121,7 +121,8 @@ final class FixtureAPI: URLProtocol {
         state.lock.withLock { _ = state.offline.remove(path) }
     }
 
-    static let slowAnswer: TimeInterval = 6
+    /// Long enough for a slow simulator, whose screen reads can take several seconds each, to see the page loading
+    static let slowAnswer: TimeInterval = 12
 
     /// Calls to `path` are answered `slowAnswer` seconds late, so a UI test sees the page loading.
     static func slow(_ path: String) {
