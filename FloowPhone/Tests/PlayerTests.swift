@@ -1145,9 +1145,13 @@ extension PhoneTests {
         let session = Session.fixture(.member, token: "tok", cast: cast)
         cast.connect("Living room")
         FixtureAPI.revoke("/api/events")
-        let page = try await onTv("c-bi-1", session, cast)
         let tv = try #require(session.tv)
+        let page = PlayerModel(classId: "c-bi-1", session: session)
+        page.title = "Morning flow"
+        // The page may be on the TV and let go again between two looks, so the sign-out is what is waited for
+        page.playOnTv()
         try await expectRevoked(session, cast, tv, page)
+        #expect(cast.loads.count == 1)
     }
 
     @Test func aRevokedAnswerForAnEarlierSignInLeavesTheNewOneSignedIn() async throws {
