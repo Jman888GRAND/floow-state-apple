@@ -8,6 +8,7 @@ final class AccountModel {
     var devices: [Device] = []
     var loadError: String?
     var devicesError: String?
+    var signOutError: String?
     var busy = false
 
     var planLines: [String] {
@@ -20,32 +21,45 @@ final class AccountModel {
             me = try await session.api.me()
             loadError = nil
         } catch {
-            loadError = session.line(for: error, otherwise: "Your account could not load. Check your connection and pull down to try again.")
+            // The page was left: nothing failed
+            if Task.isCancelled { return }
+            show(session.line(for: error, otherwise: "Your account could not load. Check your connection and try again."), in: &loadError)
         }
         do {
             devices = (try await list).devices
             devicesError = nil
         } catch {
-            devicesError = session.line(for: error, otherwise: "Your devices could not load. Check your connection and pull down to try again.")
+            if Task.isCancelled { return }
+            show(session.line(for: error, otherwise: Self.devicesFailed), in: &devicesError)
         }
+    }
+
+    private static let devicesFailed = "Your devices could not load. Check your connection and try again."
+
+    func retry(_ session: Session) async {
+        loadError = nil
+        devicesError = nil
+        await load(session)
     }
 
     func signOut(device: Device, _ session: Session) async {
         guard let me else { return }
-        devicesError = nil
+        signOutError = nil
         busy = true
         defer { busy = false }
         do {
-            _ = try await session.stepUp.guarded(session, me: me) {
+            let done = try await session.stepUp.guarded(session, me: me) {
                 try await session.api.signOutDevice(sessionId: device.id)
             }
+            if done != nil { announce("\(device.name) is signed out.") }
         } catch {
-            devicesError = session.line(for: error, Lines.account, otherwise: Lines.generic)
+            show(session.line(for: error, Lines.account, otherwise: Lines.generic), in: &signOutError)
         }
         do {
             devices = try await session.api.devices().devices
+            devicesError = nil
         } catch {
-            devicesError = session.line(for: error, Lines.account, otherwise: Lines.generic)
+            show(session.line(for: error, Lines.account, otherwise: Self.devicesFailed), in: &devicesError)
         }
     }
 
@@ -78,7 +92,17 @@ struct AccountView: View {
             VStack(alignment: .leading, spacing: 32) {
                 Text("Account").pageTitle()
                 if let line = model.loadError {
-                    Text(line).bodyText()
+                    ErrorBox(line: line) { Task { await model.retry(session) } }
+                } else if model.me == nil {
+                    Loading {
+                        Bone(height: 20)
+                        Bone(height: 48)
+                        Bone(height: 48)
+                        HStack(spacing: 16) {
+                            Bone(width: 120, height: 48)
+                            Bone(width: 120, height: 48)
+                        }
+                    }
                 }
                 if let me = model.me {
                     Block {
@@ -93,11 +117,10 @@ struct AccountView: View {
                     Block {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Email").smallText()
-                            // One line, the middle shortened if it must, so the domain stays readable at large text sizes
+                            // Two lines at large text sizes, and smaller only if it would still not fit, so none is cut
                             Text(Format.email(me)).bodyText()
-                                .lineLimit(1)
+                                .lineLimit(2)
                                 .minimumScaleFactor(0.7)
-                                .truncationMode(.middle)
                         }
                         Button("Sign out") { Task { await model.signOut(session) } }
                             .buttonStyle(.textLink)
@@ -117,8 +140,11 @@ struct AccountView: View {
                         .overlay(alignment: .bottom) {
                             if !model.devices.isEmpty { Hairline() }
                         }
-                        if let line = model.devicesError {
+                        if let line = model.signOutError {
                             Text(line).smallText()
+                        }
+                        if let line = model.devicesError {
+                            ErrorBox(line: line) { Task { await model.retry(session) } }
                         }
                     }
 
@@ -138,7 +164,6 @@ struct AccountView: View {
                                 Text("A person replies within one working day.").smallText()
                             }
                             .messageSend()
-                            Text("About a class? Use \"Message Florence about this class\" on the class page.").smallText()
                         }
                     }
 
@@ -157,13 +182,10 @@ struct AccountView: View {
     }
 }
 
-private struct DeviceRow: View {
-    let device: Device
-    let signOut: () -> Void
-
-    private var name: String {
-        if let label = device.label { return label }
-        switch device.client {
+extension Device {
+    var name: String {
+        if let label { return label }
+        switch client {
         case .web: return "Web browser"
         case .tvWeb: return "TV"
         case .ios: return "iPhone"
@@ -171,6 +193,30 @@ private struct DeviceRow: View {
         case .unknown: return "Device"
         }
     }
+}
+
+/// Who is signed in, for someone without a membership who may have used another email, and a way back to sign-in.
+struct SignedInAs: View {
+    let me: Me
+    @Environment(Session.self) private var session
+    @State private var model = AccountModel()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(Format.signedInAs(me)).bodyText()
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Use a different email") { Task { await model.signOut(session) } }
+                .buttonStyle(.secondary)
+                .disabled(model.busy)
+        }
+    }
+}
+
+private struct DeviceRow: View {
+    let device: Device
+    let signOut: () -> Void
+
+    private var name: String { device.name }
 
     private var seen: String {
         device.current ? "This device" : "Last used \(Format.date(device.lastSeenAt))"

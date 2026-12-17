@@ -2,6 +2,7 @@
 import AVFoundation
 import FloowKit
 import Foundation
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -19,6 +20,16 @@ final class FixtureAPI: URLProtocol {
         /// An account with no membership: every play refused unless the class is granted to it (the player's grant
         /// path; the class page does not offer Play to it yet)
         case visitor
+        /// An account with no membership, signed in with Apple and with no email address on it
+        case appleOnly
+    }
+
+    /// Why a sign-in code is refused with 429 too_many_tries, as the API does on iOS
+    enum CodeLimit: Sendable {
+        /// The code had too many wrong tries: a new code works
+        case spent
+        /// The address's hourly limit: every code is refused, a new one too, until the hour has passed
+        case locked
     }
 
     struct Request: Sendable {
@@ -36,6 +47,7 @@ final class FixtureAPI: URLProtocol {
         var signedOutDevices: Set<String> = []
         var saved: Set<String> = []
         var offline: Set<String> = []
+        var slow: Set<String> = []
         var askStepUp = false
         var steppedUp = false
         var nonceLifeMs = 600_000
@@ -47,6 +59,10 @@ final class FixtureAPI: URLProtocol {
         var appleOutage = false
         var appleRateLimited = false
         var email = "member@example.com"
+        var codeLimit: CodeLimit?
+        var codeRequestsLimited = false
+        var oldShape = false
+        var todayTitle: String?
     }
 
     private static let state = State()
@@ -61,6 +77,7 @@ final class FixtureAPI: URLProtocol {
             state.signedOutDevices = []
             state.saved = ["c-bi-2"]
             state.offline = []
+            state.slow = []
             state.askStepUp = false
             state.steppedUp = false
             state.nonceLifeMs = 600_000
@@ -73,7 +90,17 @@ final class FixtureAPI: URLProtocol {
             state.appleOutage = false
             state.appleRateLimited = false
             state.email = "member@example.com"
+            state.codeLimit = nil
+            state.codeRequestsLimited = false
+            state.oldShape = false
+            // A UI test's longer name for today's class, Morning flow
+            state.todayTitle = ProcessInfo.processInfo.environment["FLOOW_TODAY_TITLE"]
         }
+    }
+
+    /// Answers as the API did before class pictures and the finished flag: no thumb_url, and progress without finished.
+    static func oldShape() {
+        state.lock.withLock { state.oldShape = true }
     }
 
     /// The class plays for an account without access, as a per-account class grant will allow.
@@ -105,6 +132,14 @@ final class FixtureAPI: URLProtocol {
         state.lock.withLock { _ = state.offline.remove(path) }
     }
 
+    /// Long enough for a slow simulator, whose screen reads can take several seconds each, to see the page loading
+    static let slowAnswer: TimeInterval = 12
+
+    /// Calls to `path` are answered `slowAnswer` seconds late, so a UI test sees the page loading.
+    static func slow(_ path: String) {
+        state.lock.withLock { _ = state.slow.insert(path) }
+    }
+
     /// The nonce route answers 503 maintenance until called again with false.
     static func appleOutage(_ on: Bool) {
         state.lock.withLock { state.appleOutage = on }
@@ -118,6 +153,16 @@ final class FixtureAPI: URLProtocol {
     /// The member account's email address.
     static func email(_ address: String) {
         state.lock.withLock { state.email = address }
+    }
+
+    /// Sign-in codes are refused with 429 too_many_tries.
+    static func codeLimit(_ limit: CodeLimit) {
+        state.lock.withLock { state.codeLimit = limit }
+    }
+
+    /// Code requests answer 429 rate_limited until called again with false.
+    static func codeRequestsLimited(_ on: Bool) {
+        state.lock.withLock { state.codeRequestsLimited = on }
     }
 
     /// Sign in with Apple answers 503 not_configured, as the API does before it has Apple's keys.
@@ -153,14 +198,27 @@ final class FixtureAPI: URLProtocol {
             return Self.state.held[path]
         }
         gate?.wait()
-        let answer: (Int, String)? = Self.state.lock.withLock {
-            Self.state.offline.contains(path) ? nil : Self.reply(recorded, Self.state)
+        let (answer, slow): ((Int, String)?, Bool) = Self.state.lock.withLock {
+            (Self.state.offline.contains(path) ? nil : Self.reply(recorded, Self.state), Self.state.slow.contains(path))
         }
         guard let answer else {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
         }
-        let (status, json) = answer
+        late = answer
+        if slow {
+            // On this thread's run loop, where URL loading expects the answer
+            perform(#selector(answerLate), with: nil, afterDelay: Self.slowAnswer)
+        } else {
+            answerLate()
+        }
+    }
+
+    private var late: (Int, String)?
+
+    @objc private func answerLate() {
+        guard let late else { return }
+        let (status, json) = late
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -192,9 +250,13 @@ final class FixtureAPI: URLProtocol {
         if s.revoked.contains(path) { return (401, #"{"error":"session_revoked"}"#) }
         switch (request.method, path) {
         case ("POST", "/api/auth/code/request"):
+            if s.codeRequestsLimited { return (429, #"{"error":"rate_limited"}"#) }
+            // A new code replaces a spent one; the hourly limit stays
+            if s.codeLimit == .spent { s.codeLimit = nil }
             return (200, #"{"sent":true}"#)
         case ("POST", "/api/auth/code/verify"):
             let code = request.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["code"] as? String
+            if s.codeLimit != nil { return (429, #"{"error":"too_many_tries"}"#) }
             if code == "000000" { return (400, #"{"error":"code_invalid"}"#) }
             return (200, #"{"token":"tok-\#(s.scenario.rawValue)","member":\#(me(s.scenario, email: s.email))}"#)
         case ("POST", "/api/auth/apple/nonce"):
@@ -212,22 +274,31 @@ final class FixtureAPI: URLProtocol {
         case ("POST", "/api/auth/step-up/request"):
             return (200, #"{"sent":true}"#)
         case ("POST", "/api/auth/step-up/verify"):
+            let code = request.body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["code"] as? String
+            if s.codeLimit != nil { return (429, #"{"error":"too_many_tries"}"#) }
+            if code == "000000" { return (400, #"{"error":"code_invalid"}"#) }
             s.steppedUp = true
             return (200, #"{"step_up_until":1797000600000}"#)
         case ("GET", "/api/me"):
             return (200, me(s.scenario, email: s.email))
         case ("GET", "/api/today"):
-            return (200, #"{"class":\#(summary(classes[0]))}"#)
+            return (200, #"{"class":\#(summary(classes[0], s))}"#)
         case ("GET", "/api/classes"):
-            return (200, #"{"classes":[\#(classes.map(summary).joined(separator: ","))]}"#)
+            return (200, #"{"classes":[\#(classes.map { summary($0, s) }.joined(separator: ","))]}"#)
         case ("GET", _) where path.hasPrefix("/api/classes/"):
             guard let item = classes.first(where: { "/api/classes/\($0.id)" == path }) else {
                 return (404, #"{"error":"class_unknown"}"#)
             }
-            return (200, detail(item))
+            return (200, detail(item, s))
         case ("GET", "/api/practice"):
             let saved = s.saved.sorted().map { "\"\($0)\"" }.joined(separator: ",")
-            return (200, #"{"history":[{"play_id":"p-1","class_id":"c-strength-1","started_at":1797500000000,"played_ms":1500000,"completed":true}],"saved":[\#(saved)],"progress":[]}"#)
+            let left = progress.sorted { $0.key < $1.key }.map { id, place in
+                let finished = s.oldShape ? "" : #","finished":\#(place.finished)"#
+                return #"{"class_id":"\#(id)","position_ms":\#(place.ms)\#(finished)}"#
+            }
+            // Morning flow twice, the newer play left part way
+            let history = #"[{"play_id":"p-3","class_id":"c-bi-1","started_at":1797600000000,"played_ms":754000,"completed":false},{"play_id":"p-1","class_id":"c-strength-1","started_at":1797500000000,"played_ms":1500000,"completed":true},{"play_id":"p-2","class_id":"c-bi-1","started_at":1797400000000,"played_ms":300000,"completed":false}]"#
+            return (200, #"{"history":\#(history),"saved":[\#(saved)],"progress":[\#(left.joined(separator: ","))]}"#)
         case ("PUT", _) where path.hasPrefix("/api/saved/"):
             if demo { return refused }
             s.saved.insert(String(path.dropFirst("/api/saved/".count)))
@@ -257,10 +328,13 @@ final class FixtureAPI: URLProtocol {
             if let classId, !classes.contains(where: { $0.id == classId }) { return (404, #"{"error":"class_unknown"}"#) }
             return (201, #"{"id":"msg-\#(s.requests.count)"}"#)
         case ("GET", _) where path.hasPrefix("/api/progress/"):
-            return (200, progress[String(path.dropFirst("/api/progress/".count))] ?? #"{"position_ms":null,"finished":false}"#)
+            guard let place = progress[String(path.dropFirst("/api/progress/".count))] else {
+                return (200, #"{"position_ms":null,"finished":false}"#)
+            }
+            return (200, #"{"position_ms":\#(place.ms),"finished":\#(place.finished)}"#)
         case ("POST", _) where path.hasPrefix("/api/play/"):
             let id = String(path.dropFirst("/api/play/".count))
-            if (s.scenario == .lapsed || s.scenario == .visitor) && !s.granted.contains(id) { return (403, #"{"error":"no_access"}"#) }
+            if [.lapsed, .visitor, .appleOnly].contains(s.scenario) && !s.granted.contains(id) { return (403, #"{"error":"no_access"}"#) }
             guard classes.contains(where: { $0.id == id }) else { return (404, #"{"error":"class_unknown"}"#) }
             let expires = Int(Date().timeIntervalSince1970 * 1000) + 3_600_000
             return (200, #"{"play_id":"play.\#(id)","playback_id":"pb.\#(id)","playback_token":"pt.\#(id)","report_credential":"rc.\#(id)","expires_at":\#(expires)}"#)
@@ -281,6 +355,8 @@ final class FixtureAPI: URLProtocol {
             return #"{"id":"m-demo","email":"demo@example.com","email_verified":true,"apple_linked":false,"status":"active","is_demo":true,"access":true,"subscription":{"status":"comp","plan":null,"currency":null,"amount":null,"paid_through":null,"trial_ends_at":null,"grace_until":null,"pause_starts_at":null,"pause_resumes_at":null,"pending_plan":null,"pending_plan_from":null,"lines":["Complimentary membership."]}}"#
         case .visitor:
             return #"{"id":"m-visitor","email":"visitor@example.com","email_verified":true,"apple_linked":false,"status":"active","is_demo":false,"access":false,"subscription":null}"#
+        case .appleOnly:
+            return #"{"id":"m-apple","email":null,"email_verified":false,"apple_linked":true,"status":"active","is_demo":false,"access":false,"subscription":null}"#
         case .lapsed:
             return #"{"id":"m-lapsed","email":"lapsed@example.com","email_verified":true,"apple_linked":false,"status":"active","is_demo":false,"access":false,"subscription":{"status":"ended","plan":"monthly","currency":"AUD","amount":3800,"paid_through":1790000000000,"trial_ends_at":null,"grace_until":null,"pause_starts_at":null,"pause_resumes_at":null,"pending_plan":null,"pending_plan_from":null,"lines":["Your membership has ended.","Your class history is kept if you come back."]}}"#
         }
@@ -306,31 +382,64 @@ final class FixtureAPI: URLProtocol {
     ]
 
     /// Morning flow was left part way; Long strength was played to its end.
-    private static let progress = [
-        "c-bi-1": #"{"position_ms":754000,"finished":false}"#,
-        "c-strength-1": #"{"position_ms":2700000,"finished":true}"#,
+    private static let progress: [String: (ms: Int, finished: Bool)] = [
+        "c-bi-1": (754_000, false),
+        "c-strength-1": (2_700_000, true),
     ]
 
     /// The classes as the app decodes them.
     static var classList: [ClassSummary] {
-        let json = #"{"classes":[\#(classes.map(summary).joined(separator: ","))]}"#
+        let json = #"{"classes":[\#(classes.map { summary($0) }.joined(separator: ","))]}"#
         return (try? JSONDecoder().decode(ClassesResponse.self, from: Data(json.utf8)).classes) ?? []
+    }
+
+    /// Each class type's still: dark, so the UI tests can tell it from the light grey block, at least at its left edge
+    private static let stillColours: [String: UInt32] = ["body_intelligence": 0x4F6B5D, "strength": 0x6B4F3F, "breathwork": 0x3F556B]
+
+    /// Plain stills drawn here into the app's temporary folder, so no picture comes from the network: one per class
+    /// type, with no people and no brand. Sound has none drawn, so its picture fails to load.
+    private static let stills: URL = {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("floow-stills", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (type, hex) in stillColours {
+            guard let context = CGContext(data: nil, width: 640, height: 360, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+            context.setFillColor(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                                 blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: 640, height: 360))
+            context.setFillColor(gray: 1, alpha: 0.2)
+            context.fillEllipse(in: CGRect(x: 300, y: 80, width: 200, height: 200))
+            let url = folder.appendingPathComponent("\(type).png")
+            guard let image = context.makeImage(),
+                  let file = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { continue }
+            CGImageDestinationAddImage(file, image, nil)
+            CGImageDestinationFinalize(file)
+        }
+        return folder
+    }()
+
+    /// The picture the stand-in API gives a class
+    static func thumb(_ id: String) -> URL? {
+        classes.first { $0.id == id }.map { stills.appendingPathComponent("\($0.type).png") }
     }
 
     private static func quoted(_ value: String?) -> String {
         value.map { "\"\($0)\"" } ?? "null"
     }
 
-    private static func fields(_ c: Item) -> String {
-        #""id":"\#(c.id)","title":"\#(c.title)","type":"\#(c.type)","body_area":\#(quoted(c.area)),"duration_s":\#(c.seconds.map { String($0) } ?? "null"),"kit":\#(quoted(c.kit)),"published_at":\#(c.published)"#
+    private static func fields(_ c: Item, _ s: State?) -> String {
+        let picture = s?.oldShape == true ? "" : thumb(c.id).map { #","thumb_url":"\#($0.absoluteString)""# } ?? ""
+        let title = c.id == classes[0].id ? s?.todayTitle ?? c.title : c.title
+        return #""id":"\#(c.id)","title":"\#(title)","type":"\#(c.type)","body_area":\#(quoted(c.area)),"duration_s":\#(c.seconds.map { String($0) } ?? "null"),"kit":\#(quoted(c.kit)),"published_at":\#(c.published)\#(picture)"#
     }
 
-    private static func summary(_ c: Item) -> String {
-        "{\(fields(c))}"
+    private static func summary(_ c: Item, _ s: State? = nil) -> String {
+        "{\(fields(c, s))}"
     }
 
-    private static func detail(_ c: Item) -> String {
-        #"{\#(fields(c)),"description":"Slow, steady work, at your own pace.","series_ids":[]}"#
+    private static func detail(_ c: Item, _ s: State) -> String {
+        #"{\#(fields(c, s)),"description":"Slow, steady work, at your own pace.","series_ids":[]}"#
     }
 
     private struct SignedInDevice: Sendable {
@@ -346,8 +455,10 @@ final class FixtureAPI: URLProtocol {
 }
 
 extension Session {
-    static func fixture(_ scenario: FixtureAPI.Scenario, token: String? = nil, cast: (any CastLink)? = nil) -> Session {
+    static func fixture(_ scenario: FixtureAPI.Scenario, token: String? = nil, cast: (any CastLink)? = nil,
+                        airPlay: FixtureAirPlay? = nil) -> Session {
         FixtureAPI.reset(scenario)
+        AirPlay.link = airPlay ?? FixtureAirPlay()
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixtureAPI.self]
         let session = Session(tokens: MemoryTokenStore(token), urlSession: URLSession(configuration: config), cast: cast)
@@ -358,33 +469,79 @@ extension Session {
 
 /// A stand-in Chromecast. It records what the player asks of it; the tests connect it and script its loads. With
 /// `plays`, it is the UI tests' TV: the picker chooses "Living room" at once, and a loaded class plays 30 times as
-/// fast to its end. As Google's SDK does with this phone as the only sender, ending the session stops the receiver.
+/// fast to its end, unless paused. As Google's SDK does with this phone as the only sender, ending the session stops
+/// the receiver.
 @MainActor
 final class FixtureCast: CastLink {
+    struct Sent: Equatable {
+        let control: CastControl
+        let media: String
+    }
+
     private(set) var device: String?
     private(set) var media: String?
     weak var owner: AnyObject?
     var onEvent: (@MainActor (CastEvent) -> Void)?
     private(set) var chosen = 0
+    private(set) var discoveries = 0
     private(set) var loads: [CastLoad] = []
     private(set) var stops = 0
     private(set) var detaches = 0
+    /// Every control the phone sent, whether or not the TV took it
+    private(set) var sent: [Sent] = []
+    private(set) var volume: Float? = 0.5
+    /// What the TV plays: only a load, a stop, the session ending or another phone changes it
+    private(set) var receiving: String?
     /// Where the class has got to on the TV. Tests move it without a status event, as a TV playing on sends none.
     var position: Int?
     var loadError: (any Error)?
+    /// A load that fails leaves the TV playing nothing, so the class before it is gone too
+    var loadClearsTv = false
+    /// Runs as each load goes out: the UI tests' API can go offline while a class is on the TV
+    var onLoad: (() -> Void)?
     /// Each load waits for `finishLoad()`
     var holdLoads = false
     private var pending: CheckedContinuation<Void, Never>?
     private let plays: Bool
     private var playing: Task<Void, Never>?
+    private var paused = false
+    private var at = 0
 
     init(plays: Bool = false) {
         self.plays = plays
     }
 
+    func discover() {
+        discoveries += 1
+    }
+
     func choose() {
         chosen += 1
         if plays { connect("Living room") }
+    }
+
+    /// As Google's SDK does at launch: the session from before is joined again, with whatever the TV plays, and no
+    /// event.
+    func resume(_ name: String, playing contentID: String) {
+        device = name
+        receiving = contentID
+    }
+
+    func control(_ control: CastControl, of media: String) {
+        sent.append(Sent(control: control, media: media))
+        guard media == self.media else { return }
+        switch control {
+        case .play: paused = false
+        case .pause: paused = true
+        case .seek(let ms): at = ms
+        case .volume(let level): volume = level
+        }
+    }
+
+    /// Another phone loads something else on the TV, and the TV says so.
+    func otherSenderTakesOver(_ contentID: String) {
+        otherSenderLoads(contentID)
+        send(.replaced)
     }
 
     func connect(_ name: String) {
@@ -400,25 +557,39 @@ final class FixtureCast: CastLink {
     func otherSenderLoads(_ contentID: String) {
         playing?.cancel()
         media = contentID
+        receiving = contentID
     }
 
     func load(_ request: CastLoad) async throws {
         loads.append(request)
-        let mine = loads.count
+        onLoad?()
+        let mine = loads.count, before = media, detached = detaches
         media = nil
         // As in the SDK, a new load replaces one still waiting, which fails
         finishLoad()
         if holdLoads { await withCheckedContinuation { pending = $0 } }
         guard loads.count == mine else { throw CastFailed() }
-        if let loadError { throw loadError }
+        if let loadError {
+            if loadClearsTv {
+                playing?.cancel()
+                receiving = nil
+            }
+            // As GoogleCast does, the class before stays ours while the TV still plays it
+            if detaches == detached, before != nil, receiving == before { media = before }
+            throw loadError
+        }
         media = request.contentID
+        receiving = request.contentID
         guard plays else { return }
         let endMs = (FixtureAPI.classes.first { "play.\($0.id)" == request.contentID }?.seconds ?? 0) * 1000
+        at = request.startMs
+        paused = false
         playing = Task { [weak self] in
-            var at = request.startMs
             while (try? await Task.sleep(for: .seconds(1))) != nil {
+                guard let self else { return }
+                if paused { continue }
                 at += 30_000
-                self?.send(at >= endMs ? .finished : .position(at))
+                send(at >= endMs ? .finished : .position(at))
                 if at >= endMs { return }
             }
         }
@@ -449,7 +620,44 @@ final class FixtureCast: CastLink {
         if let position, position > 0 { onEvent?(.position(position)) }
         device = nil
         media = nil
+        receiving = nil
         onEvent?(.disconnected)
+    }
+}
+
+/// A stand-in for AirPlay. The tests say whether a TV can be chosen, where the phone's audio goes, and whether video
+/// shows on the TV for the check clip and for the class; it records what each check saw. The UI tests' AirPlay has a
+/// TV to choose.
+@MainActor
+final class FixtureAirPlay: AirPlayLink {
+    var available = true
+    var audioRoute = false
+    var clipShows = true
+    var classShows = true
+    private(set) var preflights = 0
+    /// Play requests made before the check clip was tried
+    private(set) var playRequestsAtPreflight: Int?
+    private(set) var mutedWhenChecked: Bool?
+    private(set) var rateWhenChecked: Float?
+    private(set) var categoryWhenChecked: AVAudioSession.Category?
+
+    func detect(_ on: Bool) {}
+
+    func preflight() async -> Bool {
+        preflights += 1
+        categoryWhenChecked = AVAudioSession.sharedInstance().category
+        playRequestsAtPreflight = FixtureAPI.requests.filter { $0.method == "POST" && $0.path.hasPrefix("/api/play/") }.count
+        return clipShows
+    }
+
+    func confirm(_ player: AVPlayer) async -> Bool {
+        mutedWhenChecked = player.isMuted
+        rateWhenChecked = player.rate
+        return classShows
+    }
+
+    func showing(_ player: AVPlayer) -> Bool {
+        classShows
     }
 }
 

@@ -14,6 +14,8 @@ enum Palette {
     static var field: Color { Color(hex: 0xFBF9F4) }
     static var line: Color { Color(hex: 0x1F1715, opacity: 0.14) }
     static var lineStrong: Color { Color(hex: 0x1F1715, opacity: 0.32) }
+    /// A text box's edge: 3.82:1 on the ground, so the box can be seen
+    static var fieldEdge: Color { Color(hex: 0x1F1715, opacity: 0.55) }
     static var shade: Color { Color(hex: 0xDCD5C8) }
     /// The player room and the TV
     static var dark: Color { Color(hex: 0x1F1715) }
@@ -89,7 +91,7 @@ extension View {
             .padding(.vertical, 8)
             .frame(minHeight: 48)
             .background(Palette.field)
-            .overlay(Rectangle().stroke(Palette.lineStrong, lineWidth: 1))
+            .overlay(Rectangle().stroke(Palette.fieldEdge, lineWidth: 1))
     }
 
     /// A signed-in screen: the ground colour, the wordmark at the top, and the screen's name for VoiceOver.
@@ -115,12 +117,87 @@ struct Wordmark: View {
     }
 }
 
-/// Where a class's picture goes. The API sends no pictures yet, so it is a plain block.
+/// A class's picture at 16:9, filling the frame and cropped to it. The grey block shows while it loads, and stays when
+/// there is no picture or it cannot load.
 struct Thumb: View {
+    let url: URL?
+
     var body: some View {
         Palette.shade
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .overlay {
+                AsyncImage(url: url) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Color.clear
+                }
+            }
+            .clipped()
             .accessibilityHidden(true)
+    }
+}
+
+/// Says a line to VoiceOver. The tests swap it for a spy.
+@MainActor var announcer: @MainActor (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
+
+/// VoiceOver reads an error or confirmation once, when it appears.
+@MainActor func announce(_ line: String) {
+    announcer(line)
+}
+
+/// Puts up an error or confirmation line, announced unless the same line is already up.
+@MainActor func show(_ line: String?, in shown: inout String?) {
+    if let line, line != shown { announce(line) }
+    shown = line
+}
+
+/// A page while it loads: tint blocks in the page's own layout. VoiceOver hears "Loading".
+struct Loading<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Loading")
+            .accessibilityIdentifier("loading")
+    }
+}
+
+/// One placeholder block: a line of text, a button or a picture.
+struct Bone: View {
+    var width: CGFloat?
+    var height: CGFloat = 16
+    var picture = false
+
+    var body: some View {
+        if picture {
+            Palette.tint.aspectRatio(16.0 / 9.0, contentMode: .fit)
+        } else {
+            Palette.tint.frame(width: width, height: height)
+        }
+    }
+}
+
+/// Something that failed: the line in a tinted box with a brass left edge, and Try again inside when it can be retried.
+struct ErrorBox: View {
+    let line: String
+    var retry: (@MainActor () -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(line)
+                .bodyText()
+                .fixedSize(horizontal: false, vertical: true)
+            if let retry {
+                Button("Try again") { retry() }
+                    .buttonStyle(.primary)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.tint)
+        .overlay(alignment: .leading) { Palette.brass.frame(width: 2) }
     }
 }
 

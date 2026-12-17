@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import FloowKit
 import Foundation
 import Observation
@@ -21,6 +22,10 @@ final class Session {
     /// Chromecast, when the build has our receiver's app ID
     let cast: (any CastLink)?
     var signedIn: Bool
+    /// The class this sign-in put on a Chromecast. Each sign-in starts it afresh; leaving ends it without touching the TV.
+    private(set) var tv: CastSession?
+    @ObservationIgnored private var signIns = 0
+    @ObservationIgnored private var revokedWatch: AnyCancellable?
     var place = Place.today
     /// The account was just deleted: the app says so instead of showing sign-in.
     var deleted = false
@@ -38,15 +43,25 @@ final class Session {
         stepUp = StepUp()
         self.cast = cast
         signedIn = tokens.read() != nil
+        if signedIn { startTv() }
+        // Calls that ignore their errors, such as events and Today's saved place, still sign a revoked session out
+        revokedWatch = NotificationCenter.default.publisher(for: APIClient.sessionRevoked, object: api)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.checkToken() }
     }
 
     static func live() -> Session {
         #if DEBUG
         let environment = ProcessInfo.processInfo.environment
         if let scenario = environment["FLOOW_FIXTURES"].flatMap(FixtureAPI.Scenario.init(rawValue:)) {
-            let session = fixture(scenario, cast: FixtureCast(plays: true))
-            // A path that fails as if the phone had no connection
-            if let path = environment["FLOOW_OFFLINE"] { FixtureAPI.offline(path) }
+            let cast = FixtureCast(plays: true)
+            // A TV this phone joined before, playing another phone's class
+            if let name = environment["FLOOW_TV"] { cast.resume(name, playing: "play.someone-else") }
+            // Paths that go offline once a class goes to the TV
+            if let paths = environment["FLOOW_OFFLINE_ON_TV"] {
+                cast.onLoad = { for path in paths.split(separator: ",") { FixtureAPI.offline(String(path)) } }
+            }
+            let session = fixture(scenario, cast: cast)
             if let address = environment["FLOOW_EMAIL"] { FixtureAPI.email(address) }
             return session
         }
@@ -59,11 +74,13 @@ final class Session {
         place = .today
         deleted = false
         signedIn = true
+        startTv()
     }
 
     func signedOut() {
         tokens.delete()
         signedIn = false
+        endTv()
     }
 
     func accountDeleted(emailed: Bool) {
@@ -71,6 +88,25 @@ final class Session {
         deletedLine = emailed ? "You are signed out. We will email you when it is done." : "You are signed out."
         deleted = true
         signedIn = false
+        endTv()
+    }
+
+    private func startTv() {
+        tv?.end()
+        signIns += 1
+        tv = CastSession(generation: signIns, link: cast)
+    }
+
+    private func endTv() {
+        tv?.end()
+        tv = nil
+    }
+
+    /// Signed in only while a token is stored: the API client forgets a revoked token only if it is still the one the
+    /// call sent, so a newer sign-in stays.
+    private func checkToken() {
+        signedIn = tokens.read() != nil
+        if !signedIn { endTv() }
     }
 
     /// The line to show when a call fails: the screen's own line for the API's error code, the maintenance line
@@ -78,7 +114,7 @@ final class Session {
     /// API client forgets a revoked token only if it is still the one the call sent, so a newer sign-in stays.
     func line(for error: any Error, _ own: [String: String] = [:], otherwise: String) -> String {
         guard let error = error as? APIError else { return otherwise }
-        if error.status == 401 { signedIn = tokens.read() != nil }
+        if error.status == 401 { checkToken() }
         guard let code = error.code else { return otherwise }
         if let line = own[code] { return line }
         return code == "maintenance" ? "floow state is down for maintenance. Try again later." : otherwise

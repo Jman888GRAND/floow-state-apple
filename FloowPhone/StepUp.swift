@@ -13,7 +13,15 @@ final class StepUp {
     var code = ""
     var errorLine: String?
     var busy = false
+    /// Counts each failed try: the sheet moves VoiceOver to the error every time, the same error again included
+    private(set) var failures = 0
     @ObservationIgnored private var settle: CheckedContinuation<Bool, Never>?
+
+    /// The sheet has no Send a new code: a new code comes from starting what asked for the step-up again
+    private static let lines = Lines.account.merging([
+        "code_invalid": "That code is not right or has expired. Check the latest email, or choose Not now and start again for a new code.",
+        "too_many_tries": "Too many wrong codes. Choose Not now and start again for a new code. If that one does not work either, try again in an hour.",
+    ]) { $1 }
 
     /// Runs `run`; if the API wants a fresh step-up first, asks for one and runs it once more. Nil: the member
     /// stopped.
@@ -48,8 +56,15 @@ final class StepUp {
         showApple = me.appleLinked
         code = ""
         errorLine = notSent.map { session.line(for: $0, Lines.account, otherwise: Lines.generic) }
+        announce([errorLine, sent].compactMap { $0 }.joined(separator: " "))
         shown = true
         return await withCheckedContinuation { settle = $0 }
+    }
+
+    private func failed(_ line: String) {
+        errorLine = line
+        failures += 1
+        announce(line)
     }
 
     func finish(_ ok: Bool) {
@@ -66,7 +81,7 @@ final class StepUp {
             _ = try await session.api.verifyStepUp(CodeBody(code: code.filter { $0.isASCII && $0.isNumber }))
             finish(true)
         } catch {
-            errorLine = session.line(for: error, Lines.account, otherwise: Lines.generic)
+            failed(session.line(for: error, Self.lines, otherwise: Lines.generic))
         }
     }
 
@@ -84,15 +99,16 @@ final class StepUp {
         } catch let error where error.isAppleCancel {
             // The member closed Apple's sheet
         } catch {
-            var own = Lines.account
+            var own = Self.lines
             own["not_configured"] = "Confirming with Apple is not available right now. Please try again later."
-            errorLine = session.line(for: error, own, otherwise: Lines.generic)
+            failed(session.line(for: error, own, otherwise: Lines.generic))
         }
     }
 }
 
 struct StepUpView: View {
     @Environment(Session.self) private var session
+    @AccessibilityFocusState private var errorFocused: Bool
 
     var body: some View {
         @Bindable var stepUp = session.stepUp
@@ -112,6 +128,7 @@ struct StepUpView: View {
                 }
                 if let line = stepUp.errorLine {
                     Text(line).smallText()
+                        .accessibilityFocused($errorFocused)
                 }
                 if stepUp.showCode {
                     Button("Confirm") { Task { await stepUp.confirm(session) } }
@@ -131,5 +148,6 @@ struct StepUpView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Palette.ground.ignoresSafeArea())
         .presentationDetents([.medium, .large])
+        .onChange(of: stepUp.failures) { errorFocused = true }
     }
 }
