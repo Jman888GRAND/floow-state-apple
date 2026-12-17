@@ -286,7 +286,6 @@ extension PhoneTests {
             customData: ["play_id": "play.c-bi-1", "report_credential": "rc.c-bi-1",
                          "playback_id": "pb.c-bi-1", "playback_token": "pt.c-bi-1"])])
         #expect(model.screen == .room)
-        #expect(model.tvName == "Living room")
         #expect(model.video.player == nil)
     }
 
@@ -960,7 +959,6 @@ extension PhoneTests {
         let opened = PlayerModel(classId: "c-bi-1", session: session)
         opened.follow()
         #expect(opened.watching == .tv)
-        #expect(opened.tvName == "Living room")
         #expect(first.watching == .none)
         // The page with the remote hides the bar
         tv.cover(opened, true)

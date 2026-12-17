@@ -26,7 +26,6 @@ final class PlayerModel {
     private(set) var startAt: Int?
     private(set) var busy = false
     private(set) var error: String?
-    private(set) var tvName: String?
     private(set) var next: ClassSummary?
     let video: AVPlayerViewController
 
@@ -73,8 +72,7 @@ final class PlayerModel {
     var canContinue: Bool { ClassProgress.continues(fromMs: resumeMs, finished: false) }
 
     func playFromStart() async {
-        resumeMs = 0
-        await play()
+        await play(from: 0)
     }
 
     private func attempt() -> Int {
@@ -88,7 +86,8 @@ final class PlayerModel {
 
     // MARK: Here
 
-    func play() async {
+    /// `start` replaces the saved place only once the class can play, so a refusal leaves Continue as it was.
+    func play(from start: Int? = nil) async {
         // The class is on a Chromecast: back to that room, not a second copy here
         if watching == .tv {
             screen = .room
@@ -98,6 +97,7 @@ final class PlayerModel {
         // The stream in hand plays on while its grant has time left; otherwise a new one
         if let grant, grant.expiresAt > now() + 60_000, let item = video.player?.currentItem, item.status != .failed {
             _ = attempt()
+            if let start { resumeMs = start }
             // Played here now, whatever an AirPlay start left
             airPlayStart = false
             video.player?.isMuted = false
@@ -113,6 +113,7 @@ final class PlayerModel {
         do {
             let granted = try await usableGrant(nil)
             guard live(current) else { return }
+            if let start { resumeMs = start }
             load(granted)
             watching = .local
             screen = .room
@@ -178,7 +179,7 @@ final class PlayerModel {
         startAt = nil
         video.player?.replaceCurrentItem(with: nil)
         screen = .before
-        error = "This class stopped playing. Press Play to carry on."
+        show("This class stopped playing. Press \(canContinue ? "Continue" : "Play") to carry on.", in: &error)
     }
 
     /// AVPlayer's error for an HLS request refused with HTTP 403, at any depth
@@ -358,7 +359,6 @@ final class PlayerModel {
         tv.follow(self)
         watching = .tv
         tvPlayId = playId
-        tvName = tv.tvName
     }
 
     /// What the TV says, passed on by the sign-in's TV state, which acts on the TV itself
@@ -426,13 +426,14 @@ final class PlayerModel {
             video.player?.pause()
             watching = .tv
             tvPlayId = granted.playId
-            tvName = cast.device
             if live(attempt) { screen = .room }
         } catch {
-            guard live(attempt), link == castLink, signedIn(generation) else { return }
-            // Back to the class page with Continue. The TV is left as it is: the load may yet play there
+            guard link == castLink, signedIn(generation) else { return }
+            // The TV is left as it is. The bar and remote keep the class before only while the TV still plays it.
+            session.tv?.loadFailed()
+            guard live(attempt) else { return }
+            // Back to the class page with Continue
             pauseHere()
-            cast.detach()
             watching = .none
             screen = .before
             let said = await line(for: error)
@@ -464,7 +465,6 @@ final class PlayerModel {
     private func endTv(finished: Bool = false) {
         guard watching == .tv else { return }
         watching = .none
-        tvName = nil
         tvPlayId = nil
         if finished {
             resumeMs = 0

@@ -41,9 +41,10 @@ final class DeleteAccountModel {
         canDelete = true
     }
 
-    /// Paid time left, or a trial that is paid for once it ends
+    /// Paid time left, a trial that is paid for once it ends, or a pause that charges again when it resumes
     func stopsPayments(_ me: Me) -> Bool {
-        (!previewFailed && !previewLines.isEmpty) || me.subscription?.status == .trialing
+        if !previewFailed && !previewLines.isEmpty { return true }
+        return me.subscription.map { [.trialing, .paused].contains($0.status) } ?? false
     }
 
     func delete(_ session: Session, me: Me) async {

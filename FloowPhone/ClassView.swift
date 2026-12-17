@@ -176,6 +176,12 @@ struct ClassView: View {
     private func page(_ proxy: ScrollViewProxy) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                // The bar opened the class on the TV while its page is still loading or cannot load: the TV's own
+                // controls come first
+                if detail == nil, let player, player.watching == .tv, let tv = session.tv {
+                    Text(tv.title).pageTitle()
+                    TvRemote(tv: tv, lengthMs: nil) { player.stopTv() }
+                }
                 if let line = model.loadError {
                     ErrorBox(line: line) { Task { await model.retry(session, player: player) } }
                 } else if detail == nil {

@@ -113,6 +113,8 @@ final class GoogleCast: NSObject, CastLink {
     private var loadedID: String?
     /// The receiver's media session for our load, so an end of an earlier one is not taken for ours
     private var mediaSession: Int?
+    /// Counts loads, detaches and session ends: a failed load restores the class before only if nothing came after it
+    private var generation = 0
 
     /// Nil without a receiver app ID: Google's default receiver cannot play a play ID, so there is no Chromecast.
     static func make(appID: String) -> GoogleCast? {
@@ -187,12 +189,25 @@ final class GoogleCast: NSObject, CastLink {
         // A load still waiting is replaced, so its caller hears it failed rather than waiting forever
         settle(nil, CastFailed())
         client.add(self)
+        let before = (loadedID, mediaSession)
         loadedID = nil
         mediaSession = nil
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
-            let sent = client.loadMedia(with: data.build())
-            sent.delegate = self
-            loading = (sent, done)
+        generation += 1
+        let mine = generation
+        do {
+            try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
+                let sent = client.loadMedia(with: data.build())
+                sent.delegate = self
+                loading = (sent, done)
+            }
+        } catch {
+            // The TV refused the class and still plays the one before in its media session: that one stays ours, so the
+            // remote keeps working. Not after a newer load or a detach.
+            if mine == generation,
+               CastReading.isOurs(loaded: before.0, bound: before.1, session: client.mediaStatus?.mediaSessionID) {
+                (loadedID, mediaSession) = before
+            }
+            throw error
         }
         loadedID = request.contentID
         // The status that came with the load may already show our class playing
@@ -210,6 +225,7 @@ final class GoogleCast: NSObject, CastLink {
     }
 
     func detach() {
+        generation += 1
         settle(nil, CastFailed())
         loadedID = nil
         mediaSession = nil
@@ -223,6 +239,7 @@ final class GoogleCast: NSObject, CastLink {
     }
 
     private func ended() {
+        generation += 1
         loadedID = nil
         mediaSession = nil
         settle(nil, CastFailed())

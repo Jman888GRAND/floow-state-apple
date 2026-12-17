@@ -78,6 +78,15 @@ final class CastSession {
         if let level = link?.volume { volume = level }
     }
 
+    /// A class did not reach the TV. A grant refused before anything was sent leaves the class before as it was; a load
+    /// that failed may have cost it its place on the TV, and then the bar and remote go and the load is no longer
+    /// followed.
+    func loadFailed() {
+        guard !owns else { return }
+        clear()
+        link?.detach()
+    }
+
     func togglePlay() {
         if send(playing ? .pause : .play) { playing.toggle() }
     }
