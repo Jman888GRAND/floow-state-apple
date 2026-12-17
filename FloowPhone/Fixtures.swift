@@ -495,6 +495,10 @@ final class FixtureCast: CastLink {
     /// Where the class has got to on the TV. Tests move it without a status event, as a TV playing on sends none.
     var position: Int?
     var loadError: (any Error)?
+    /// A load that fails leaves the TV playing nothing, so the class before it is gone too
+    var loadClearsTv = false
+    /// Runs as each load goes out: the UI tests' API can go offline while a class is on the TV
+    var onLoad: (() -> Void)?
     /// Each load waits for `finishLoad()`
     var holdLoads = false
     private var pending: CheckedContinuation<Void, Never>?
@@ -558,13 +562,22 @@ final class FixtureCast: CastLink {
 
     func load(_ request: CastLoad) async throws {
         loads.append(request)
-        let mine = loads.count
+        onLoad?()
+        let mine = loads.count, before = media, detached = detaches
         media = nil
         // As in the SDK, a new load replaces one still waiting, which fails
         finishLoad()
         if holdLoads { await withCheckedContinuation { pending = $0 } }
         guard loads.count == mine else { throw CastFailed() }
-        if let loadError { throw loadError }
+        if let loadError {
+            if loadClearsTv {
+                playing?.cancel()
+                receiving = nil
+            }
+            // As GoogleCast does, the class before stays ours while the TV still plays it
+            if detaches == detached, before != nil, receiving == before { media = before }
+            throw loadError
+        }
         media = request.contentID
         receiving = request.contentID
         guard plays else { return }

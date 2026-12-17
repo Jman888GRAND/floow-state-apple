@@ -995,6 +995,17 @@ struct PhoneTests {
         #expect(ended.stopsPayments(try me("trialing")))
     }
 
+    /// A paused membership charges again when it resumes, so deleting stops its payments too.
+    @Test func deletingAPausedMembershipSaysPaymentsStop() async throws {
+        let json = #"{"id":"m-1","email":"member@example.com","email_verified":true,"apple_linked":false,"status":"active","is_demo":false,"access":false,"subscription":{"status":"paused","plan":"monthly","currency":"AUD","amount":3800,"paid_through":null,"trial_ends_at":null,"grace_until":null,"pause_starts_at":null,"pause_resumes_at":1799928000000,"pending_plan":null,"pending_plan_from":null,"lines":[]}}"#
+        let paused = try JSONDecoder().decode(Me.self, from: Data(json.utf8))
+        // No paid time left to show
+        let model = DeleteAccountModel()
+        await model.preview(Session.fixture(.lapsed, token: "tok"))
+        #expect(model.previewLines.isEmpty)
+        #expect(model.stopsPayments(paused))
+    }
+
     // MARK: Screens
 
     @Test func tabsHaveOutlineSymbolsFilledWhenChosen() {

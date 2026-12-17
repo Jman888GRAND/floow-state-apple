@@ -383,6 +383,29 @@ enum ExpectedAuth {
         #expect(tokens.read() == nil)
     }
 
+    @Test func sessionRevokedTellsTheAppEvenWhenTheCallerIgnoresTheError() async throws {
+        final class Heard: @unchecked Sendable {
+            let lock = NSLock()
+            var count = 0
+        }
+        let heard = Heard()
+        let api = client()
+        let watch = NotificationCenter.default.addObserver(forName: APIClient.sessionRevoked, object: api, queue: nil) { _ in
+            heard.lock.withLock { heard.count += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(watch) }
+        reply(#"{"error":"session_revoked"}"#, status: 401)
+        try? await api.send(.castStart(CastStartProps(classId: "c1", target: .chromecast)))
+        #expect(heard.lock.withLock { heard.count } == 1)
+        // Another client's answer, and any other error, say nothing
+        reply(#"{"error":"session_invalid"}"#, status: 401)
+        _ = try? await api.me()
+        try tokens.write("tok")
+        reply(#"{"error":"session_revoked"}"#, status: 401)
+        _ = try? await client().me()
+        #expect(heard.lock.withLock { heard.count } == 1)
+    }
+
     @Test func sessionRevokedKeepsATokenStoredSinceTheRequestWasSent() async throws {
         let tokens = tokens
         StubProtocol.state.set(.success((401, #"{"error":"session_revoked"}"#)), whileInFlight: { try? tokens.write("new") })

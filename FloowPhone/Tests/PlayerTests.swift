@@ -14,6 +14,11 @@ import Testing
     }
 }
 
+/// What VoiceOver was asked to say
+@MainActor private final class Said {
+    var lines: [String] = []
+}
+
 /// A player that counts the model's pauses, as the stand-in stream cannot play and so cannot show one.
 private final class PauseCountingPlayer: AVPlayer {
     final class Count: @unchecked Sendable {
@@ -327,6 +332,67 @@ extension PhoneTests {
         #expect(model.error == "This class could not play. Check your connection and try again.")
     }
 
+    /// Morning flow is on the TV and a second class tries to take its place. The bar and remote still work Morning flow.
+    private func expectMorningFlowStillOurs(_ session: Session, _ cast: FixtureCast) throws {
+        let tv = try #require(session.tv)
+        #expect(tv.classId == "c-bi-1")
+        #expect(cast.receiving == "play.c-bi-1")
+        tv.togglePlay()
+        #expect(cast.sent == [.init(control: .pause, media: "play.c-bi-1")])
+        tv.stop()
+        #expect(cast.stops == 1)
+    }
+
+    @Test func aRefusedGrantForASecondClassKeepsTheRemoteForTheClassOnTheTV() async throws {
+        let cast = FixtureCast()
+        let (first, _, session) = try await makePlayer("c-bi-1", cast: cast)
+        first.playOnTv()
+        cast.connect("Living room")
+        try await until { first.watching == .tv }
+        FixtureAPI.offline("/api/play/c-bi-2")
+        let second = PlayerModel(classId: "c-bi-2", session: session)
+        second.playOnTv()
+        try await until { second.error != nil }
+        // Nothing went to the TV
+        #expect(cast.loads.count == 1)
+        #expect(cast.detaches == 0)
+        try expectMorningFlowStillOurs(session, cast)
+    }
+
+    @Test func aFailedLoadOfASecondClassKeepsTheRemoteWhileTheTVStillPlaysTheFirst() async throws {
+        let cast = FixtureCast()
+        let (first, _, session) = try await makePlayer("c-bi-1", cast: cast)
+        first.playOnTv()
+        cast.connect("Living room")
+        try await until { first.watching == .tv }
+        cast.loadError = URLError(.timedOut)
+        let second = PlayerModel(classId: "c-bi-2", session: session)
+        second.playOnTv()
+        try await until { second.error != nil }
+        #expect(cast.loads.count == 2)
+        try expectMorningFlowStillOurs(session, cast)
+    }
+
+    @Test func aFailedLoadThatLeftTheTVEmptyTakesTheBarAndRemoteAway() async throws {
+        let cast = FixtureCast()
+        let (first, _, session) = try await makePlayer("c-bi-1", cast: cast)
+        first.playOnTv()
+        cast.connect("Living room")
+        try await until { first.watching == .tv }
+        let tv = try #require(session.tv)
+        cast.loadError = URLError(.timedOut)
+        cast.loadClearsTv = true
+        let second = PlayerModel(classId: "c-bi-2", session: session)
+        second.playOnTv()
+        try await until { second.error != nil }
+        #expect(tv.classId == nil)
+        tv.togglePlay()
+        tv.stop()
+        #expect(cast.sent.isEmpty)
+        #expect(cast.stops == 0)
+        #expect(cast.device == "Living room")
+    }
+
     @Test func stopSendsStopAndTheAppReportsAgainOnlyOnceItPlaysHere() async throws {
         let cast = FixtureCast()
         let (model, clock, _) = try await makePlayer("c-bi-1", cast: cast)
@@ -538,7 +604,7 @@ extension PhoneTests {
         #expect(model.screen == .before)
         #expect(model.watching == .none)
         #expect(model.resumeMs == 754_000)
-        #expect(model.error == "This class stopped playing. Press Play to carry on.")
+        #expect(model.error == "This class stopped playing. Press Continue to carry on.")
         try await until { reports("c-bi-1").count == 1 }
         #expect(json(reports("c-bi-1").first) == ["seq": 1, "position_ms": 754_000, "played_ms_delta": 5_000] as NSDictionary)
         clock.ms += 15_000
@@ -561,6 +627,41 @@ extension PhoneTests {
         try await until { reports("c-bi-1").count == 2 }
         #expect(json(reports("c-bi-1").last)
                 == ["seq": restartedAt + 1, "position_ms": 754_000, "played_ms_delta": 15_000] as NSDictionary)
+    }
+
+    @Test func aStreamThatFailsNamesTheButtonThePageShowsAndIsAnnounced() async throws {
+        let said = Said()
+        let real = announcer
+        announcer = { said.lines.append($0) }
+        defer { announcer = real }
+        // Left part way: the button reads Continue
+        let (partWay, _, _) = try await makePlayer("c-bi-1")
+        await partWay.play()
+        partWay.streamFailed()
+        #expect(partWay.canContinue)
+        #expect(partWay.error == "This class stopped playing. Press Continue to carry on.")
+        // Under a second in: the button reads Play
+        let (fresh, _, _) = try await makePlayer("c-bi-1")
+        await fresh.playFromStart()
+        fresh.streamFailed()
+        #expect(!fresh.canContinue)
+        #expect(fresh.error == "This class stopped playing. Press Play to carry on.")
+        #expect(said.lines == ["This class stopped playing. Press Continue to carry on.",
+                               "This class stopped playing. Press Play to carry on."])
+    }
+
+    @Test func startFromTheBeginningKeepsTheSavedPlaceUntilTheClassCanPlay() async throws {
+        let (model, _, _) = try await makePlayer("c-bi-1")
+        FixtureAPI.offline("/api/play/c-bi-1")
+        await model.playFromStart()
+        #expect(model.error == "This class could not play. Check your connection and try again.")
+        #expect(model.canContinue)
+        #expect(model.resumeMs == 754_000)
+
+        FixtureAPI.online("/api/play/c-bi-1")
+        await model.playFromStart()
+        #expect(model.screen == .room)
+        #expect(model.startAt == 0)
     }
 
     @Test func aStreamThatFailsAfterItsGrantRanOutPlaysOnANewGrant() async throws {
@@ -1011,6 +1112,62 @@ extension PhoneTests {
         #expect(session.tv?.positionMs == 0)
         try expectNothingInherited(session, cast, playing: "play.c-bi-1")
         try await expectOneLoad(session, cast, token: "tok-b")
+    }
+
+    /// The sign-in is revoked: signed out, the TV let go without stopping, and no command reaches it.
+    private func expectRevoked(_ session: Session, _ cast: FixtureCast, _ tv: CastSession, _ page: PlayerModel) async throws {
+        try await until { !session.signedIn }
+        #expect(session.tv == nil)
+        #expect(page.watching == .none)
+        #expect(cast.detaches == 1)
+        #expect(cast.stops == 0)
+        tv.togglePlay()
+        tv.skip(15_000)
+        tv.setVolume(0.1)
+        tv.stop()
+        #expect(cast.sent.isEmpty)
+        #expect(cast.stops == 0)
+        #expect(cast.receiving == "play.c-bi-1")
+    }
+
+    @Test func aRevokedAnswerToTodaysSavedPlaceSignsOutAndLetsTheTVGo() async throws {
+        let cast = FixtureCast()
+        let session = Session.fixture(.member, token: "tok", cast: cast)
+        cast.connect("Living room")
+        let page = try await onTv("c-bi-1", session, cast)
+        let tv = try #require(session.tv)
+        // Today shows the class without its saved place, and asks nothing more of the account
+        FixtureAPI.revoke("/api/progress/c-bi-1")
+        await TodayModel().load(session)
+        try await expectRevoked(session, cast, tv, page)
+    }
+
+    @Test func aRevokedAnswerToTheTVsCastStartSignsOutAndLetsTheTVGo() async throws {
+        let cast = FixtureCast()
+        let session = Session.fixture(.member, token: "tok", cast: cast)
+        cast.connect("Living room")
+        FixtureAPI.revoke("/api/events")
+        let page = try await onTv("c-bi-1", session, cast)
+        let tv = try #require(session.tv)
+        try await expectRevoked(session, cast, tv, page)
+    }
+
+    @Test func aRevokedAnswerForAnEarlierSignInLeavesTheNewOneSignedIn() async throws {
+        let cast = FixtureCast()
+        let session = Session.fixture(.member, token: "tok-a", cast: cast)
+        FixtureAPI.revoke("/api/progress/c-bi-1")
+        FixtureAPI.hold("/api/progress/c-bi-1")
+        let today = Task { await TodayModel().load(session) }
+        try await until { FixtureAPI.requests.contains { $0.path == "/api/progress/c-bi-1" } }
+        try session.tokens.write("tok-b")
+        session.didSignIn()
+        let tv = session.tv
+        FixtureAPI.release("/api/progress/c-bi-1")
+        await today.value
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(session.signedIn)
+        #expect(session.tv === tv)
+        #expect(session.tokens.read() == "tok-b")
     }
 
     @Test func aColdLaunchWithAStoredTokenTakesNoControlOfTheTV() async throws {

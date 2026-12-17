@@ -51,6 +51,10 @@ final class Session {
             let cast = FixtureCast(plays: true)
             // A TV this phone joined before, playing another phone's class
             if let name = environment["FLOOW_TV"] { cast.resume(name, playing: "play.someone-else") }
+            // Paths that go offline once a class goes to the TV
+            if let paths = environment["FLOOW_OFFLINE_ON_TV"] {
+                cast.onLoad = { for path in paths.split(separator: ",") { FixtureAPI.offline(String(path)) } }
+            }
             let session = fixture(scenario, cast: cast)
             if let address = environment["FLOOW_EMAIL"] { FixtureAPI.email(address) }
             return session

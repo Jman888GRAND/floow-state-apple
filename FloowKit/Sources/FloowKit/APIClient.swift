@@ -16,6 +16,10 @@ public enum DeleteAccountResult: Equatable, Sendable {
 }
 
 public final class APIClient: Sendable {
+    /// Posted, with this client as the object, after any call the API answered session_revoked, including calls whose
+    /// caller ignores the error, so the app can sign out once its stored token is gone.
+    public static let sessionRevoked = Notification.Name("FloowKit.APIClient.sessionRevoked")
+
     private let client: ClientKind
     private let tokens: any TokenStore
     private let session: URLSession

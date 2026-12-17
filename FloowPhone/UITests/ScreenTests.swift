@@ -772,6 +772,46 @@ final class ScreenTests: XCTestCase {
         XCTAssertFalse(element(app, "cast-bar").exists)
     }
 
+    /// The bar opens the remote even when the class page cannot load: Pause and Stop sit above the error.
+    @MainActor
+    func testBarOpensTheRemoteWhenTheClassCannotLoad() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["FLOOW_FIXTURES"] = "member"
+        app.launchEnvironment["FLOOW_OFFLINE_ON_TV"] = "/api/classes/c-bi-1,/api/practice,/api/progress/c-bi-1,/api/me"
+        app.launch()
+        try signIn(app, "member@example.com", screenshots: false)
+        app.buttons["Continue Morning flow"].tap()
+        let playOnTv = app.buttons["Play on TV"]
+        XCTAssertTrue(playOnTv.waitForExistence(timeout: 5))
+        playOnTv.tap()
+        let chromecast = app.buttons["Chromecast"]
+        XCTAssertTrue(chromecast.waitForExistence(timeout: 5))
+        chromecast.tap()
+        let pause = app.buttons["Pause"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 10))
+        // Paused, so the stand-in TV does not reach the end of the class during the test
+        pause.tap()
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5))
+
+        app.tabBars.buttons["Classes"].tap()
+        let bar = app.buttons["Morning flow on Living room"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        bar.tap()
+        let retry = app.buttons["Try again"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        let stop = app.buttons["Stop playing on TV"]
+        XCTAssertTrue(stop.exists, "Stop playing on TV")
+        XCTAssertTrue(app.buttons["Play"].exists, "Play")
+        XCTAssertTrue(app.staticTexts["Playing on Living room"].exists)
+        XCTAssertTrue(app.staticTexts["Morning flow"].exists)
+        XCTAssertLessThanOrEqual(stop.frame.maxY, retry.frame.minY, "the remote is not above the error")
+        try check(app, "38 TV remote while the class cannot load")
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(element(app, "cast-bar").exists)
+    }
+
     /// The player's own Play on TV offers the TVs too. A TV this phone is already joined to, playing another phone's
     /// class, gets nothing until it is chosen.
     @MainActor
